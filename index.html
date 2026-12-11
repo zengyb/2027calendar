@@ -1,0 +1,2865 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>2027 年历工坊 · 多尺寸可打印月历编辑器</title>
+
+  <!-- 加载 Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- 加载优雅的中英文字体：Inter + 思源黑体 + 思源宋体 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&family=Noto+Serif+SC:wght@400;600;700&display=swap" rel="stylesheet" crossorigin="anonymous" />
+
+  <!-- 导出引擎：PNG 高清渲染、PDF 文档生成与全 12 月 ZIP 打包 -->
+  <script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans SC"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            serif: ['"Noto Serif SC"', 'Georgia', 'serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    /* ==========================================================================
+       全局基础样式与工作台纹理
+       ========================================================================== */
+    :root {
+      --mm-to-px: 3.7795275591;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+      background-color: #f3f2ef;
+      color: #1f2937;
+      font-family: 'Inter', 'Noto Sans SC', sans-serif;
+    }
+
+    /* 画布背景轻微点阵，提升设计工坊质感 */
+    .studio-bg {
+      background-color: #ecebe7;
+      background-image: radial-gradient(#d1cfc9 1px, transparent 1px);
+      background-size: 18px 18px;
+    }
+
+    /* 隐藏滚动条但保留滚动能力 */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* ==========================================================================
+       月历纸张核心样式（严格基于物理毫米 mm 与比例单位 --u 构建，确保打印 1:1 还原）
+       ========================================================================== */
+    .cal-sheet {
+      position: relative;
+      width: calc(var(--w-mm) * 1mm);
+      height: calc(var(--h-mm) * 1mm);
+      background-color: var(--theme-bg, #ffffff);
+      color: var(--theme-text, #1c1917);
+      overflow: hidden;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      user-select: none;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+      /* 基础比例单位：取画布短边的 1%，让 A4 到 A6/明信片所有文字边距自动等比缩放 */
+      font-size: calc(var(--u) * 3.1mm);
+      line-height: 1.35;
+    }
+
+    .cal-sheet.font-style-serif {
+      font-family: 'Noto Serif SC', Georgia, serif;
+    }
+    .cal-sheet.font-style-sans {
+      font-family: 'Inter', 'Noto Sans SC', sans-serif;
+    }
+
+    /* 图片滤镜预设 */
+    .img-filter-none { filter: none; }
+    .img-filter-warm { filter: sepia(0.18) saturate(1.15) contrast(1.03) brightness(1.02); }
+    .img-filter-film { filter: contrast(1.08) saturate(0.86) brightness(0.98) sepia(0.08); }
+    .img-filter-bw { filter: grayscale(1) contrast(1.08); }
+    .img-filter-soft { filter: brightness(1.06) contrast(0.92) saturate(0.92); }
+
+    /* ==========================================================================
+       月历内部通用组件
+       ========================================================================== */
+    .cal-inner {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      padding: calc(var(--u) * 5.2mm);
+      gap: calc(var(--u) * 3.2mm);
+      position: relative;
+      z-index: 2;
+    }
+
+    .cal-photo-box {
+      position: relative;
+      overflow: hidden;
+      background-color: var(--theme-surface, #f5f3ef);
+      border-radius: calc(var(--u) * 1.4mm);
+    }
+
+    .cal-photo-img {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* 网格容器：支持动态 5 或 6 周自适应填满，杜绝溢出 */
+    .cal-grid-wrap {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+
+    .cal-weekdays {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      border-bottom: calc(var(--u) * 0.25mm) solid var(--theme-border, rgba(0, 0, 0, 0.12));
+      padding-bottom: calc(var(--u) * 1.2mm);
+      margin-bottom: calc(var(--u) * 1.0mm);
+      flex-shrink: 0;
+    }
+
+    .cal-weekday {
+      text-align: center;
+      font-size: calc(var(--u) * 2.35mm);
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      color: var(--theme-muted, #78716c);
+    }
+
+    .cal-weekday.is-weekend {
+      color: var(--theme-accent, #b45309);
+    }
+
+    .cal-days {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      flex: 1 1 auto;
+      min-height: 0;
+      row-gap: calc(var(--u) * 0.4mm);
+      column-gap: calc(var(--u) * 0.4mm);
+    }
+
+    .cal-day-cell {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border-radius: calc(var(--u) * 1.2mm);
+      padding: calc(var(--u) * 0.4mm);
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .cal-day-num {
+      font-size: calc(var(--u) * 3.55mm);
+      font-weight: 500;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cal-day-cell.is-weekend .cal-day-num {
+      color: var(--theme-accent, #b45309);
+    }
+
+    .cal-day-cell.is-holiday .cal-day-num {
+      color: var(--theme-holiday, #c2410c);
+      font-weight: 700;
+    }
+
+    .cal-day-cell.is-holiday {
+      background-color: var(--theme-holiday-bg, rgba(194, 65, 12, 0.07));
+    }
+
+    .cal-day-sub {
+      font-size: calc(var(--u) * 1.65mm);
+      line-height: 1.05;
+      margin-top: calc(var(--u) * 0.35mm);
+      color: var(--theme-muted, #78716c);
+      white-space: nowrap;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .cal-day-cell.is-holiday .cal-day-sub {
+      color: var(--theme-holiday, #c2410c);
+      font-weight: 500;
+    }
+
+    .cal-day-cell.is-lunar-first .cal-day-sub {
+      color: var(--theme-accent, #b45309);
+      font-weight: 600;
+    }
+
+    .cal-badge {
+      position: absolute;
+      top: calc(var(--u) * 0.35mm);
+      right: calc(var(--u) * 0.45mm);
+      font-size: calc(var(--u) * 1.4mm);
+      line-height: 1;
+      padding: calc(var(--u) * 0.25mm) calc(var(--u) * 0.45mm);
+      border-radius: calc(var(--u) * 0.5mm);
+      font-weight: 600;
+    }
+
+    .cal-badge-rest {
+      background-color: var(--theme-holiday, #c2410c);
+      color: #ffffff;
+    }
+
+    .cal-badge-work {
+      background-color: var(--theme-muted, #78716c);
+      color: #ffffff;
+    }
+
+    .cal-footer-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: calc(var(--u) * 1.4mm);
+      border-top: calc(var(--u) * 0.2mm) solid var(--theme-border, rgba(0, 0, 0, 0.1));
+      font-size: calc(var(--u) * 2.0mm);
+      color: var(--theme-muted, #78716c);
+      letter-spacing: 0.05em;
+      flex-shrink: 0;
+    }
+
+    /* 手写备忘横线（用于纯文字或手账模板） */
+    .memo-lines {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      flex: 1 1 auto;
+      gap: calc(var(--u) * 1.6mm);
+    }
+    .memo-line {
+      border-bottom: calc(var(--u) * 0.2mm) dashed var(--theme-border, rgba(0, 0, 0, 0.16));
+      flex: 1 1 auto;
+      min-height: calc(var(--u) * 3mm);
+    }
+
+    /* ==========================================================================
+       5 种排版模板专属样式（并针对横版 is-landscape 做精细自适应）
+       ========================================================================== */
+
+    /* 1. 经典画报 (classic) */
+    .layout-classic .classic-hero {
+      height: 46%;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .cal-sheet.is-landscape.layout-classic .classic-hero {
+      height: 42%;
+    }
+    .layout-classic .classic-text-hero {
+      height: 36%;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: calc(var(--u) * 3.5mm) calc(var(--u) * 4mm);
+      background-color: var(--theme-surface, #f6f4ef);
+      border-radius: calc(var(--u) * 1.6mm);
+      border: calc(var(--u) * 0.22mm) solid var(--theme-border, rgba(0,0,0,0.08));
+    }
+
+    /* 2. 左右分栏 (split) */
+    .layout-split .cal-inner {
+      flex-direction: row;
+      gap: calc(var(--u) * 4.2mm);
+      align-items: stretch;
+    }
+    .layout-split .split-left {
+      width: 44%;
+      display: flex;
+      flex-direction: column;
+      gap: calc(var(--u) * 2.4mm);
+      min-height: 0;
+    }
+    .layout-split .split-right {
+      width: 56%;
+      display: flex;
+      flex-direction: column;
+      gap: calc(var(--u) * 2.2mm);
+      min-height: 0;
+    }
+    /* 分栏在竖版较窄时微调日历数字，保证清爽不拥挤 */
+    .cal-sheet:not(.is-landscape).layout-split .cal-day-num {
+      font-size: calc(var(--u) * 2.95mm);
+    }
+    .cal-sheet:not(.is-landscape).layout-split .cal-day-sub {
+      font-size: calc(var(--u) * 1.35mm);
+    }
+    .cal-sheet:not(.is-landscape).layout-split .cal-weekday {
+      font-size: calc(var(--u) * 2.0mm);
+    }
+
+    /* 3. 极简杂志 (editorial) */
+    .layout-editorial .editorial-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      border-bottom: calc(var(--u) * 0.45mm) solid var(--theme-text, #1c1917);
+      padding-bottom: calc(var(--u) * 1.8mm);
+      flex-shrink: 0;
+    }
+    .layout-editorial .editorial-mid {
+      display: flex;
+      gap: calc(var(--u) * 3.2mm);
+      height: 36%;
+      flex-shrink: 0;
+    }
+    .cal-sheet.is-landscape.layout-editorial .editorial-mid {
+      height: 33%;
+    }
+    .layout-editorial .editorial-text-mid {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: calc(var(--u) * 2.2mm) 0;
+      border-bottom: calc(var(--u) * 0.2mm) solid var(--theme-border, rgba(0,0,0,0.15));
+      flex-shrink: 0;
+      min-height: 22%;
+    }
+
+    /* 4. 全幅沉浸 (fullbleed) */
+    .layout-fullbleed .fullbleed-bg {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+    }
+    .layout-fullbleed .fullbleed-scrim {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      background: linear-gradient(
+        180deg,
+        rgba(15, 23, 42, 0.34) 0%,
+        rgba(15, 23, 42, 0.14) 42%,
+        rgba(15, 23, 42, 0.56) 100%
+      );
+    }
+    .layout-fullbleed .fullbleed-glass {
+      background-color: var(--theme-glass, rgba(255, 255, 255, 0.88));
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border-radius: calc(var(--u) * 2.2mm);
+      padding: calc(var(--u) * 3.2mm) calc(var(--u) * 3.6mm);
+      box-shadow: 0 calc(var(--u) * 1.2mm) calc(var(--u) * 3.5mm) rgba(0, 0, 0, 0.14);
+      display: flex;
+      flex-direction: column;
+      flex: 0 0 54%;
+      min-height: 0;
+    }
+    .cal-sheet.is-landscape.layout-fullbleed .cal-inner {
+      flex-direction: row;
+      align-items: stretch;
+    }
+    .cal-sheet.is-landscape.layout-fullbleed .fullbleed-top {
+      width: 44%;
+      justify-content: space-between;
+    }
+    .cal-sheet.is-landscape.layout-fullbleed .fullbleed-glass {
+      flex: 1 1 56%;
+    }
+
+    /* 5. 拍立得手账 (polaroid) */
+    .layout-polaroid .polaroid-frame {
+      background-color: #ffffff;
+      color: #1f2937;
+      padding: calc(var(--u) * 2.2mm) calc(var(--u) * 2.2mm) calc(var(--u) * 3.4mm);
+      border-radius: calc(var(--u) * 1.0mm);
+      box-shadow: 0 calc(var(--u) * 0.8mm) calc(var(--u) * 2.6mm) rgba(0, 0, 0, 0.11);
+      border: calc(var(--u) * 0.2mm) solid rgba(0, 0, 0, 0.06);
+      display: flex;
+      flex-direction: column;
+      gap: calc(var(--u) * 1.8mm);
+    }
+    .cal-sheet.is-landscape.layout-polaroid .cal-inner {
+      flex-direction: row;
+      gap: calc(var(--u) * 4.5mm);
+    }
+    .cal-sheet.is-landscape.layout-polaroid .polaroid-col-a {
+      width: 45%;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .cal-sheet.is-landscape.layout-polaroid .polaroid-col-b {
+      width: 55%;
+      display: flex;
+      flex-direction: column;
+      gap: calc(var(--u) * 2mm);
+    }
+
+    /* ==========================================================================
+       屏幕预览容器与离屏导出渲染容器
+       ========================================================================== */
+    #export-stage {
+      position: fixed;
+      left: -12000px;
+      top: 0;
+      pointer-events: none;
+      z-index: -1;
+      opacity: 1;
+    }
+
+    .preview-stage-wrapper {
+      position: relative;
+      box-shadow: 0 20px 50px -15px rgba(15, 23, 42, 0.22), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
+      border-radius: 4px;
+      overflow: hidden;
+      background: #ffffff;
+      transition: width 0.2s ease, height 0.2s ease;
+    }
+
+    .preview-scale-inner {
+      transform-origin: top left;
+      will-change: transform;
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-amber-200 selection:text-stone-900">
+
+  <!-- ========================================================================
+       主应用界面
+       ======================================================================== -->
+  <div id="app-shell" class="min-h-screen flex flex-col lg:h-screen lg:overflow-hidden">
+
+    <!-- 顶部导航栏 -->
+    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-stone-200 px-3 sm:px-5 h-14 flex items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-stone-900 text-amber-50 flex items-center justify-center font-serif font-bold text-sm shrink-0 shadow-sm">
+          27
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-bold text-stone-900 truncate leading-tight">2027 年历工坊</h1>
+          <p id="header-size-badge" class="text-[11px] text-stone-500 truncate leading-tight">A4 竖版 · 210×297 mm</p>
+        </div>
+      </div>
+
+      <!-- 中间视图切换（单月编辑 / 全年12月总览） -->
+      <div class="flex items-center bg-stone-100 p-1 rounded-xl border border-stone-200/80 shrink-0">
+        <button id="btn-view-single" type="button" class="px-2.5 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg transition-all bg-white text-stone-900 shadow-sm">
+          单月编辑
+        </button>
+        <button id="btn-view-all" type="button" class="px-2.5 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg transition-all text-stone-600 hover:text-stone-900">
+          12月总览
+        </button>
+      </div>
+
+      <!-- 右侧操作按钮 -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="btn-open-export" type="button" class="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 active:scale-95 text-white text-xs sm:text-sm font-medium shadow-sm transition-all">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/>
+          </svg>
+          <span>导出 PNG / PDF</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 主体工作区：桌面端左侧边栏 + 右画布；手机端上预览 + 下控制面板 -->
+    <div class="flex-1 flex flex-col lg:flex-row lg:overflow-hidden">
+
+      <!-- ====================================================================
+           预览画布区域（手机端置顶优先展示，桌面端在右侧）
+           ==================================================================== -->
+      <main class="order-1 lg:order-2 flex-1 flex flex-col studio-bg lg:overflow-hidden min-w-0">
+
+        <!-- 1-12 月份快速切换条 -->
+        <div class="bg-white/90 backdrop-blur border-b border-stone-200/80 px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+          <div id="month-pills" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 flex-1">
+            <!-- JS 动态渲染 1月 - 12月 胶囊按钮 -->
+          </div>
+          <!-- 桌面端缩放微调 -->
+          <div class="hidden sm:flex items-center gap-1 pl-2 border-l border-stone-200 shrink-0">
+            <button id="btn-zoom-out" type="button" title="缩小预览" class="w-7 h-7 rounded-lg hover:bg-stone-100 text-stone-600 flex items-center justify-center text-sm font-bold">−</button>
+            <button id="btn-zoom-fit" type="button" title="自适应窗口" class="px-2 h-7 rounded-lg hover:bg-stone-100 text-stone-600 text-xs font-medium">适应</button>
+            <button id="btn-zoom-in" type="button" title="放大预览" class="w-7 h-7 rounded-lg hover:bg-stone-100 text-stone-600 flex items-center justify-center text-sm font-bold">+</button>
+          </div>
+        </div>
+
+        <!-- 单月预览舞台（支持手机端左右滑动切月） -->
+        <div id="single-stage" class="flex-1 overflow-auto p-4 sm:p-6 lg:p-8 flex flex-col items-center justify-start lg:justify-center relative min-h-[340px]">
+          <div class="flex items-center justify-center gap-3 w-full max-w-full">
+            <!-- 上一月按钮（桌面端两侧浮动） -->
+            <button id="btn-prev-month" type="button" aria-label="上一个月" class="hidden md:flex w-10 h-10 rounded-full bg-white/90 hover:bg-white shadow-md border border-stone-200 items-center justify-center text-stone-700 hover:scale-105 active:scale-95 transition-all shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+            </button>
+
+            <!-- 精确等比缩放的画布容器 -->
+            <div id="single-canvas-mount" class="preview-stage-wrapper shrink-0">
+              <!-- JS 渲染当前月份 .cal-sheet -->
+            </div>
+
+            <!-- 下一月按钮（桌面端两侧浮动） -->
+            <button id="btn-next-month" type="button" aria-label="下一个月" class="hidden md:flex w-10 h-10 rounded-full bg-white/90 hover:bg-white shadow-md border border-stone-200 items-center justify-center text-stone-700 hover:scale-105 active:scale-95 transition-all shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+            </button>
+          </div>
+
+          <!-- 手机端左右切月与提示栏 -->
+          <div class="mt-3 flex items-center justify-between w-full max-w-md md:justify-center gap-3">
+            <button id="btn-prev-month-m" type="button" class="md:hidden px-3 py-1.5 rounded-xl bg-white border border-stone-200 text-xs font-medium text-stone-700 shadow-sm active:scale-95">← 上一月</button>
+            <span id="stage-status-label" class="text-xs text-stone-500 font-medium text-center">第 1 / 12 页 · 2027年1月 · 支持左右滑动翻页</span>
+            <button id="btn-next-month-m" type="button" class="md:hidden px-3 py-1.5 rounded-xl bg-white border border-stone-200 text-xs font-medium text-stone-700 shadow-sm active:scale-95">下一月 →</button>
+          </div>
+        </div>
+
+        <!-- 12月总览网格舞台 -->
+        <div id="all-stage" class="hidden flex-1 overflow-y-auto p-4 sm:p-6">
+          <div class="max-w-7xl mx-auto">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 class="text-sm sm:text-base font-bold text-stone-800">2027 全年 12 页总览</h2>
+                <p class="text-xs text-stone-500">点击任意月份即可进入单页精编模式修改文字、图片与排版</p>
+              </div>
+              <span id="all-stage-meta" class="text-xs px-2.5 py-1 rounded-full bg-white border border-stone-200 text-stone-600 font-medium">共 12 页</span>
+            </div>
+            <div id="all-months-grid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5 pb-10">
+              <!-- JS 渲染 12 个缩略预览卡片 -->
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- ====================================================================
+           编辑控制侧边栏（桌面端左侧固定宽可滚，手机端在画布下方采用分栏选项卡）
+           ==================================================================== -->
+      <aside class="order-2 lg:order-1 w-full lg:w-[370px] xl:w-[395px] bg-white border-t lg:border-t-0 lg:border-r border-stone-200 flex flex-col shrink-0 lg:h-full">
+
+        <!-- 4个编辑分类 Tab -->
+        <div class="grid grid-cols-4 border-b border-stone-200 bg-stone-50/70 p-1.5 gap-1 shrink-0">
+          <button type="button" data-tab="content" class="editor-tab-btn py-2 px-1 rounded-xl text-xs font-semibold flex flex-col items-center gap-0.5 transition-all bg-white text-stone-900 shadow-sm">
+            <span>文案图文</span>
+          </button>
+          <button type="button" data-tab="layout" class="editor-tab-btn py-2 px-1 rounded-xl text-xs font-medium flex flex-col items-center gap-0.5 transition-all text-stone-500 hover:text-stone-900">
+            <span>排版样式</span>
+          </button>
+          <button type="button" data-tab="size" class="editor-tab-btn py-2 px-1 rounded-xl text-xs font-medium flex flex-col items-center gap-0.5 transition-all text-stone-500 hover:text-stone-900">
+            <span>画布尺寸</span>
+          </button>
+          <button type="button" data-tab="settings" class="editor-tab-btn py-2 px-1 rounded-xl text-xs font-medium flex flex-col items-center gap-0.5 transition-all text-stone-500 hover:text-stone-900">
+            <span>日历选项</span>
+          </button>
+        </div>
+
+        <!-- 选项卡内容滚动区 -->
+        <div class="flex-1 overflow-y-auto p-4 space-y-5">
+
+          <!-- ==================== TAB 1: 文案与图片 ==================== -->
+          <section id="tab-content" class="editor-tab-panel space-y-5">
+            <!-- 当前正在编辑的月份提示 -->
+            <div class="flex items-center justify-between bg-amber-50/80 border border-amber-200/70 rounded-xl px-3.5 py-2.5">
+              <div>
+                <p class="text-xs font-semibold text-amber-900">当前编辑：<span id="editing-month-name">2027年 1月</span></p>
+                <p class="text-[11px] text-amber-700/90">每一页的文字、图片、模式均可独立设置</p>
+              </div>
+              <span id="editing-month-badge" class="text-xs font-bold px-2 py-0.5 rounded-lg bg-amber-200/80 text-amber-900">01</span>
+            </div>
+
+            <!-- 本页模式切换：图文混排 / 纯文字 -->
+            <div>
+              <label class="block text-xs font-semibold text-stone-700 mb-2">本页内容模式</label>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btn-mode-image-text" type="button" class="p-2.5 rounded-xl border-2 text-left transition-all flex items-center gap-2.5">
+                  <div class="w-8 h-8 rounded-lg bg-stone-100 flex items-center justify-center shrink-0">
+                    <svg class="w-4 h-4 text-stone-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                  </div>
+                  <div>
+                    <div class="text-xs font-bold text-stone-900">图文混排</div>
+                    <div class="text-[10px] text-stone-500">插画/照片 + 文案</div>
+                  </div>
+                </button>
+                <button id="btn-mode-text-only" type="button" class="p-2.5 rounded-xl border-2 text-left transition-all flex items-center gap-2.5">
+                  <div class="w-8 h-8 rounded-lg bg-stone-100 flex items-center justify-center shrink-0">
+                    <svg class="w-4 h-4 text-stone-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>
+                  </div>
+                  <div>
+                    <div class="text-xs font-bold text-stone-900">纯文字版</div>
+                    <div class="text-[10px] text-stone-500">专注排版与手写留白</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <!-- 图片上传与调节区域（图文混排时展示） -->
+            <div id="image-upload-section" class="space-y-3 p-3.5 rounded-2xl bg-stone-50 border border-stone-200/80">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-stone-800">本页配图</span>
+                <button id="btn-remove-image" type="button" class="hidden text-[11px] font-medium text-rose-600 hover:text-rose-700 px-2 py-0.5 rounded-lg hover:bg-rose-50 transition-colors">
+                  恢复默认插画
+                </button>
+              </div>
+
+              <!-- 拖拽/点击上传框 -->
+              <label id="dropzone" for="input-image-file" class="flex flex-col items-center justify-center gap-1.5 border-2 border-dashed border-stone-300 hover:border-stone-500 bg-white rounded-xl p-4 cursor-pointer transition-colors text-center">
+                <svg class="w-6 h-6 text-stone-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
+                </svg>
+                <span id="upload-label-text" class="text-xs font-medium text-stone-700">点击上传或拖拽图片到此处</span>
+                <span class="text-[10px] text-stone-400">支持 JPG / PNG / WebP，未上传时使用本月原创矢量插画</span>
+                <input id="input-image-file" type="file" accept="image/*" class="hidden" />
+              </label>
+
+              <!-- 图片高级调节（仅当用户上传了自定义图片时展开） -->
+              <div id="custom-image-controls" class="hidden space-y-3 pt-1">
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[11px] text-stone-600 mb-1">填充方式</label>
+                    <select id="select-img-fit" class="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-stone-800">
+                      <option value="cover">铺满裁剪 (Cover)</option>
+                      <option value="contain">完整留白 (Contain)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] text-stone-600 mb-1">色彩滤镜</label>
+                    <select id="select-img-filter" class="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-stone-800">
+                      <option value="none">原图色彩</option>
+                      <option value="warm">暖阳复古</option>
+                      <option value="film">胶片质感</option>
+                      <option value="soft">柔光淡雅</option>
+                      <option value="bw">经典黑白</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- 焦距定位滑块 -->
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <div class="flex justify-between text-[11px] text-stone-600 mb-1">
+                      <span>水平构图</span><span id="val-pos-x">50%</span>
+                    </div>
+                    <input id="range-pos-x" type="range" min="0" max="100" value="50" class="w-full accent-stone-800 h-1.5 rounded-lg cursor-pointer" />
+                  </div>
+                  <div>
+                    <div class="flex justify-between text-[11px] text-stone-600 mb-1">
+                      <span>垂直构图</span><span id="val-pos-y">50%</span>
+                    </div>
+                    <input id="range-pos-y" type="range" min="0" max="100" value="50" class="w-full accent-stone-800 h-1.5 rounded-lg cursor-pointer" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 文字自定义编辑 -->
+            <div class="space-y-3">
+              <div>
+                <label for="input-month-subtitle" class="block text-xs font-semibold text-stone-700 mb-1">月份副标题 / 主题词</label>
+                <input id="input-month-subtitle" type="text" maxlength="32" placeholder="例如：岁启新章 · 万象更新" class="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-stone-800 transition-shadow" />
+              </div>
+
+              <div>
+                <label for="input-month-quote" class="block text-xs font-semibold text-stone-700 mb-1">自定义寄语 / 诗句 / 备忘文案</label>
+                <textarea id="input-month-quote" rows="3" maxlength="160" placeholder="输入这一页想要留下的句子或月度计划..." class="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-stone-800 transition-shadow resize-none"></textarea>
+              </div>
+
+              <div>
+                <label for="input-month-footer" class="block text-xs font-semibold text-stone-700 mb-1">页脚落款（可留空）</label>
+                <input id="input-month-footer" type="text" maxlength="40" placeholder="例如：2027 · 丁未年 · 好好生活" class="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-stone-800 transition-shadow" />
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== TAB 2: 排版样式 ==================== -->
+          <section id="tab-layout" class="editor-tab-panel hidden space-y-5">
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <label class="text-xs font-semibold text-stone-700">选择本页排版形式</label>
+                <span class="text-[11px] text-stone-400">5种精选版式</span>
+              </div>
+              <div id="layout-cards-grid" class="grid grid-cols-1 gap-2">
+                <!-- JS 动态渲染 5 个排版模板按钮 -->
+              </div>
+            </div>
+
+            <!-- 快捷批量同步 -->
+            <div class="p-3.5 rounded-2xl bg-stone-50 border border-stone-200/80 space-y-2">
+              <p class="text-xs font-semibold text-stone-800">批量统一排版</p>
+              <p class="text-[11px] text-stone-500">将当前月份的「内容模式」与「排版版式」一键应用到全部 12 个月（不会覆盖各月文字与图片）。</p>
+              <button id="btn-apply-layout-all" type="button" class="w-full py-2 px-3 rounded-xl bg-white hover:bg-stone-100 border border-stone-300 text-xs font-semibold text-stone-800 transition-colors shadow-sm">
+                将当前排版与模式应用到全年 12 页
+              </button>
+            </div>
+
+            <!-- 配色主题 -->
+            <div>
+              <label class="block text-xs font-semibold text-stone-700 mb-2">全局纸张与配色主题</label>
+              <div id="theme-swatches" class="grid grid-cols-2 gap-2">
+                <!-- JS 动态渲染主题色板 -->
+              </div>
+            </div>
+
+            <!-- 字体风格 -->
+            <div>
+              <label class="block text-xs font-semibold text-stone-700 mb-2">年历字体风格</label>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btn-font-serif" type="button" class="py-2.5 px-3 rounded-xl border-2 text-xs font-serif font-semibold transition-all">
+                  文艺衬线体 (宋体)
+                </button>
+                <button id="btn-font-sans" type="button" class="py-2.5 px-3 rounded-xl border-2 text-xs font-sans font-semibold transition-all">
+                  现代无衬线 (黑体)
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== TAB 3: 画布尺寸 ==================== -->
+          <section id="tab-size" class="editor-tab-panel hidden space-y-5">
+            <!-- 方向切换 -->
+            <div>
+              <label class="block text-xs font-semibold text-stone-700 mb-2">纸张方向</label>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btn-orient-portrait" type="button" class="py-2.5 px-3 rounded-xl border-2 text-xs font-semibold flex items-center justify-center gap-2 transition-all">
+                  <span class="w-3.5 h-5 rounded-sm border-2 border-current inline-block"></span>
+                  <span>竖版 (Portrait)</span>
+                </button>
+                <button id="btn-orient-landscape" type="button" class="py-2.5 px-3 rounded-xl border-2 text-xs font-semibold flex items-center justify-center gap-2 transition-all">
+                  <span class="w-5 h-3.5 rounded-sm border-2 border-current inline-block"></span>
+                  <span>横版 (Landscape)</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 常用印刷纸张预设 -->
+            <div>
+              <label class="block text-xs font-semibold text-stone-700 mb-2">常见打印画布尺寸（毫米 mm）</label>
+              <div id="size-presets-grid" class="grid grid-cols-2 gap-2">
+                <!-- JS 动态渲染 A4/A5/A6/明信片/B5/方形/Letter/自定义 -->
+              </div>
+            </div>
+
+            <!-- 自定义毫米尺寸 -->
+            <div class="p-3.5 rounded-2xl bg-stone-50 border border-stone-200/80 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-stone-800">自定义画布尺寸</span>
+                <span class="text-[10px] text-stone-400">范围 60–420 mm</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label for="input-custom-w" class="block text-[11px] text-stone-600 mb-1">宽度 (mm)</label>
+                  <input id="input-custom-w" type="number" min="60" max="420" step="1" class="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-stone-800" />
+                </div>
+                <div>
+                  <label for="input-custom-h" class="block text-[11px] text-stone-600 mb-1">高度 (mm)</label>
+                  <input id="input-custom-h" type="number" min="60" max="420" step="1" class="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-stone-800" />
+                </div>
+              </div>
+              <button id="btn-apply-custom-size" type="button" class="w-full py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-white text-xs font-semibold transition-colors">
+                应用自定义尺寸
+              </button>
+            </div>
+          </section>
+
+          <!-- ==================== TAB 4: 日历选项 ==================== -->
+          <section id="tab-settings" class="editor-tab-panel hidden space-y-5">
+            <!-- 星期起始日 -->
+            <div>
+              <label class="block text-xs font-semibold text-stone-700 mb-2">每周起始日</label>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btn-week-mon" type="button" class="py-2.5 px-3 rounded-xl border-2 text-xs font-semibold transition-all">
+                  周一起始 (一 ～ 日)
+                </button>
+                <button id="btn-week-sun" type="button" class="py-2.5 px-3 rounded-xl border-2 text-xs font-semibold transition-all">
+                  周日起始 (日 ～ 六)
+                </button>
+              </div>
+            </div>
+
+            <!-- 节假日与细节开关 -->
+            <div class="space-y-2.5">
+              <label class="flex items-center justify-between p-3 rounded-xl border border-stone-200 bg-stone-50/50 cursor-pointer">
+                <div>
+                  <div class="text-xs font-semibold text-stone-800">显示农历日期</div>
+                  <div class="text-[11px] text-stone-500">标注每日农历与初一月份名（丁未年）</div>
+                </div>
+                <input id="toggle-lunar" type="checkbox" class="w-4 h-4 accent-stone-900 rounded cursor-pointer" />
+              </label>
+
+              <label class="flex items-center justify-between p-3 rounded-xl border border-stone-200 bg-stone-50/50 cursor-pointer">
+                <div>
+                  <div class="text-xs font-semibold text-stone-800">显示 2027 法定节假日与调休</div>
+                  <div class="text-[11px] text-stone-500">标注「休」「班」及元旦/春节/清明/国庆等</div>
+                </div>
+                <input id="toggle-holidays" type="checkbox" class="w-4 h-4 accent-stone-900 rounded cursor-pointer" />
+              </label>
+
+              <label class="flex items-center justify-between p-3 rounded-xl border border-stone-200 bg-stone-50/50 cursor-pointer">
+                <div>
+                  <div class="text-xs font-semibold text-stone-800">显示传统节日与主要节气</div>
+                  <div class="text-[11px] text-stone-500">例如立春、元宵、七夕、秋分、冬至等</div>
+                </div>
+                <input id="toggle-festivals" type="checkbox" class="w-4 h-4 accent-stone-900 rounded cursor-pointer" />
+              </label>
+
+              <label class="flex items-center justify-between p-3 rounded-xl border border-stone-200 bg-stone-50/50 cursor-pointer">
+                <div>
+                  <div class="text-xs font-semibold text-stone-800">显示英文月份标题</div>
+                  <div class="text-[11px] text-stone-500">在版面中搭配 JANUARY–DECEMBER 装饰</div>
+                </div>
+                <input id="toggle-english" type="checkbox" class="w-4 h-4 accent-stone-900 rounded cursor-pointer" />
+              </label>
+            </div>
+
+            <!-- 本地存档与重置 -->
+            <div class="p-3.5 rounded-2xl bg-stone-50 border border-stone-200/80 space-y-2.5">
+              <div class="text-xs font-semibold text-stone-800">数据管理</div>
+              <p class="text-[11px] text-stone-500">您的文字、布局和尺寸会自动保存在当前浏览器中。如需重新设计，可选择重置。</p>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btn-reset-month" type="button" class="py-2 px-3 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-xs font-medium text-stone-700 transition-colors">
+                  重置当前月
+                </button>
+                <button id="btn-reset-all" type="button" class="py-2 px-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-medium text-rose-700 transition-colors">
+                  重置全部12月
+                </button>
+              </div>
+            </div>
+          </section>
+
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       离屏高清导出挂载容器（生成 PNG / PDF 时 1:1 渲染精确物理尺寸）
+       ======================================================================== -->
+  <div id="export-stage" aria-hidden="true"></div>
+
+  <!-- ========================================================================
+       导出弹窗（支持直接导出 PNG 与 PDF，无需调用浏览器打印）
+       ======================================================================== -->
+  <div id="export-modal" class="hidden fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-stone-200 space-y-4">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h3 class="text-base font-bold text-stone-900">导出 2027 年历 (PNG / PDF)</h3>
+          <p id="export-modal-size-desc" class="text-xs text-stone-500 mt-0.5">当前画布：A4 竖版 (210 × 297 mm)</p>
+        </div>
+        <button id="btn-close-export-modal" type="button" class="w-8 h-8 rounded-xl hover:bg-stone-100 flex items-center justify-center text-stone-500">✕</button>
+      </div>
+
+      <!-- 导出格式选择 -->
+      <div class="space-y-2">
+        <label class="block text-xs font-semibold text-stone-700">1. 选择导出格式</label>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button id="btn-export-format-pdf" type="button" class="p-3 rounded-xl border-2 border-stone-900 bg-stone-50 text-left transition-all">
+            <div class="text-xs font-bold text-stone-900">PDF 文档 (.pdf)</div>
+            <div class="text-[11px] text-stone-500 mt-0.5">精确纸张尺寸，直接下载</div>
+          </button>
+          <button id="btn-export-format-png" type="button" class="p-3 rounded-xl border-2 border-stone-200 bg-white text-left transition-all">
+            <div class="text-xs font-bold text-stone-900">PNG 图片 (.png)</div>
+            <div class="text-[11px] text-stone-500 mt-0.5">单月直下，12月打包 ZIP</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- 导出范围选择 -->
+      <div class="space-y-2">
+        <label class="block text-xs font-semibold text-stone-700">2. 选择导出范围</label>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button id="btn-export-scope-all" type="button" class="p-3 rounded-xl border-2 border-stone-900 bg-stone-50 text-left transition-all">
+            <div class="text-xs font-bold text-stone-900">全部 12 个月</div>
+            <div id="export-all-hint" class="text-[11px] text-stone-500 mt-0.5">合并导出 12 页 PDF</div>
+          </button>
+          <button id="btn-export-scope-current" type="button" class="p-3 rounded-xl border-2 border-stone-200 bg-white text-left transition-all">
+            <div class="text-xs font-bold text-stone-900">仅当前月份</div>
+            <div id="export-current-month-hint" class="text-[11px] text-stone-500 mt-0.5">仅导出 1 月（1 页）</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- 清晰度选择 -->
+      <div class="space-y-2">
+        <label class="block text-xs font-semibold text-stone-700">3. 图像清晰度</label>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button id="btn-export-scale-2" type="button" class="py-2 px-3 rounded-xl border-2 border-stone-900 bg-stone-50 text-xs font-semibold text-stone-900 transition-all">
+            高清 2× (推荐 · 快速)
+          </button>
+          <button id="btn-export-scale-3" type="button" class="py-2 px-3 rounded-xl border-2 border-stone-200 bg-white text-xs font-semibold text-stone-600 transition-all">
+            超清 3× (适合冲印)
+          </button>
+        </div>
+      </div>
+
+      <!-- 实时导出进度条 -->
+      <div id="export-progress-wrap" class="hidden rounded-xl bg-stone-50 border border-stone-200 p-3 space-y-2">
+        <div class="flex items-center justify-between text-xs font-medium text-stone-700">
+          <span id="export-progress-text">正在准备导出...</span>
+          <span id="export-progress-pct">0%</span>
+        </div>
+        <div class="w-full h-2 bg-stone-200 rounded-full overflow-hidden">
+          <div id="export-progress-bar" class="h-full bg-stone-900 rounded-full transition-all duration-200" style="width: 0%;"></div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button id="btn-cancel-export" type="button" class="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700 hover:bg-stone-50">取消</button>
+        <button id="btn-confirm-export" type="button" class="px-5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition-all">
+          立即导出文件
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       重置确认弹窗
+       ======================================================================== -->
+  <div id="reset-modal" class="hidden fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-stone-200 space-y-4">
+      <h3 id="reset-modal-title" class="text-base font-bold text-stone-900">确认重置？</h3>
+      <p id="reset-modal-desc" class="text-xs text-stone-600 leading-relaxed">重置后将恢复默认文案与默认插画，您当前的自定义修改将被清除。</p>
+      <div class="flex items-center justify-end gap-2">
+        <button id="btn-cancel-reset" type="button" class="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700 hover:bg-stone-50">取消</button>
+        <button id="btn-confirm-reset" type="button" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-sm">确认重置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 轻提示 Toast 容器 -->
+  <div id="toast-container" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none"></div>
+
+  <!-- ========================================================================
+       核心业务逻辑脚本
+       ======================================================================== -->
+  <script>
+    (() => {
+      'use strict';
+
+      /* ======================================================================
+         1. 2027 年基础常量、官方节假日与默认配置
+         ====================================================================== */
+      const YEAR = 2027;
+      const MM_TO_PX = 3.7795275591; // 标准 CSS 96dpi 下 1mm 对应的 px
+      const STORAGE_KEY = 'calendar_2027_studio_v1';
+
+      const MONTH_NAMES_CN = [
+        '一月', '二月', '三月', '四月', '五月', '六月',
+        '七月', '八月', '九月', '十月', '十一月', '十二月'
+      ];
+
+      const MONTH_NAMES_EN = [
+        'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE',
+        'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'
+      ];
+
+      const DEFAULT_MONTH_CONTENT = [
+        { subtitle: '岁启新章 · 静候春归', quote: '凡是过往，皆为序章；在新一年的第一页，写下温柔而笃定的愿望。', footer: '2027 · 丁未年 · 一月' },
+        { subtitle: '新春纳福 · 喜乐长安', quote: '爆竹声中旧岁辞，人间灯火最相宜。愿团圆与春风，一并奔你而来。', footer: '2027 · 丁未年 · 二月' },
+        { subtitle: '草木蔓发 · 春山可望', quote: '风暖柳丝轻，万物皆在生长。把脚步放慢一些，去听见花开的声音。', footer: '2027 · 丁未年 · 三月' },
+        { subtitle: '人间四月 · 清风拂面', quote: '细雨润新茶，晴光映远山。不负春光与韶华，把平凡日子过成诗。', footer: '2027 · 丁未年 · 四月' },
+        { subtitle: '初夏晴朗 · 万物葱茏', quote: '微风不燥，日光正好。愿你保有热爱，在明媚五月奔赴下一场山海。', footer: '2027 · 丁未年 · 五月' },
+        { subtitle: '半夏微凉 · 栀子花开', quote: '行至年中，回头皆是收获，向前仍是坦途。愿清风常伴，心境从容。', footer: '2027 · 丁未年 · 六月' },
+        { subtitle: '盛夏光年 · 热烈自在', quote: '蝉鸣与晚霞是七月的来信。愿你在滚烫的夏天里，始终拥有一颗清凉自在的心。', footer: '2027 · 丁未年 · 七月' },
+        { subtitle: '立秋微风 · 星河长明', quote: '夏日的余温里藏着初秋的讯号。抬头看星辰，低头稳前行，一切都恰逢其时。', footer: '2027 · 丁未年 · 八月' },
+        { subtitle: '金秋九月 · 桂影清圆', quote: '天高云淡，秋水长天。愿满怀的期待，都在这个收获的季节悄然结果。', footer: '2027 · 丁未年 · 九月' },
+        { subtitle: '丹枫如画 · 岁物丰成', quote: '秋阳正好，山河远阔。趁着清风与假期，去看看世界，也好好照顾自己。', footer: '2027 · 丁未年 · 十月' },
+        { subtitle: '银杏满地 · 暖茶知冬', quote: '落叶知深秋，添衣念安暖。在微凉的时光里，把热爱留给温暖的人和事。', footer: '2027 · 丁未年 · 十一月' },
+        { subtitle: '岁暮清欢 · 敬颂冬绥', quote: '一年将尽，万事顺遂。感谢 2027 每一天的陪伴，愿新岁依然光芒万丈。', footer: '2027 · 丁未年 · 十二月' }
+      ];
+
+      // 2027 年国务院官方放假与调休安排（依据 2026年11月5日通知）
+      const HOLIDAYS_2027 = {
+        // 元旦：1月1日-3日放假
+        '1-1': { type: 'rest', name: '元旦' },
+        '1-2': { type: 'rest' },
+        '1-3': { type: 'rest' },
+        // 春节：2月5日(除夕)-2月13日放假调休；1月31日、2月14日上班
+        '1-31': { type: 'work', name: '调休' },
+        '2-5': { type: 'rest', name: '除夕' },
+        '2-6': { type: 'rest', name: '春节' },
+        '2-7': { type: 'rest' },
+        '2-8': { type: 'rest' },
+        '2-9': { type: 'rest' },
+        '2-10': { type: 'rest' },
+        '2-11': { type: 'rest' },
+        '2-12': { type: 'rest' },
+        '2-13': { type: 'rest' },
+        '2-14': { type: 'work', name: '调休' },
+        // 清明节：4月3日-5日放假
+        '4-3': { type: 'rest' },
+        '4-4': { type: 'rest' },
+        '4-5': { type: 'rest', name: '清明' },
+        // 劳动节：5月1日-5日放假调休；5月8日上班
+        '5-1': { type: 'rest', name: '劳动节' },
+        '5-2': { type: 'rest' },
+        '5-3': { type: 'rest' },
+        '5-4': { type: 'rest' },
+        '5-5': { type: 'rest' },
+        '5-8': { type: 'work', name: '调休' },
+        // 端午节：6月9日放假
+        '6-9': { type: 'rest', name: '端午' },
+        // 中秋节：9月15日放假
+        '9-15': { type: 'rest', name: '中秋' },
+        // 国庆节：10月1日-7日放假调休；9月26日、10月9日上班
+        '9-26': { type: 'work', name: '调休' },
+        '10-1': { type: 'rest', name: '国庆' },
+        '10-2': { type: 'rest' },
+        '10-3': { type: 'rest' },
+        '10-4': { type: 'rest' },
+        '10-5': { type: 'rest' },
+        '10-6': { type: 'rest' },
+        '10-7': { type: 'rest' },
+        '10-9': { type: 'work', name: '调休' }
+      };
+
+      // 2027 年常见传统节日与主要节气
+      const FESTIVALS_2027 = {
+        '2-4': '立春',
+        '2-14': '情人节',
+        '2-20': '元宵',
+        '3-8': '妇女节',
+        '3-21': '春分',
+        '5-4': '青年节',
+        '6-1': '儿童节',
+        '6-21': '夏至',
+        '8-8': '七夕',
+        '9-10': '教师节',
+        '9-23': '秋分',
+        '12-22': '冬至',
+        '12-25': '圣诞'
+      };
+
+      // 2027 年公历对应农历朔日（初一，北京时间 UTC+8）
+      // 2027 农历丁未年无闰月，全年 354 天；1月1日为丙午年冬月廿四，2月6日为正月初一
+      const LUNAR_MONTH_STARTS_2027 = [
+        { y: 2026, m: 12, d: 9,  name: '冬月' },
+        { y: 2027, m: 1,  d: 8,  name: '腊月' },
+        { y: 2027, m: 2,  d: 6,  name: '正月' },
+        { y: 2027, m: 3,  d: 8,  name: '二月' },
+        { y: 2027, m: 4,  d: 7,  name: '三月' },
+        { y: 2027, m: 5,  d: 6,  name: '四月' },
+        { y: 2027, m: 6,  d: 5,  name: '五月' },
+        { y: 2027, m: 7,  d: 4,  name: '六月' },
+        { y: 2027, m: 8,  d: 2,  name: '七月' },
+        { y: 2027, m: 9,  d: 1,  name: '八月' },
+        { y: 2027, m: 9,  d: 30, name: '九月' },
+        { y: 2027, m: 10, d: 29, name: '十月' },
+        { y: 2027, m: 11, d: 28, name: '冬月' },
+        { y: 2027, m: 12, d: 28, name: '腊月' }
+      ];
+
+      const LUNAR_DAY_NAMES = [
+        '', '初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十',
+        '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十',
+        '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'
+      ];
+
+      function getLunarInfo2027(monthIndex, day) {
+        const targetUtc = Date.UTC(YEAR, monthIndex, day);
+        let matched = LUNAR_MONTH_STARTS_2027[0];
+        for (let i = LUNAR_MONTH_STARTS_2027.length - 1; i >= 0; i--) {
+          const item = LUNAR_MONTH_STARTS_2027[i];
+          const startUtc = Date.UTC(item.y, item.m - 1, item.d);
+          if (targetUtc >= startUtc) {
+            matched = item;
+            break;
+          }
+        }
+        const startUtc = Date.UTC(matched.y, matched.m - 1, matched.d);
+        const lunarDay = Math.round((targetUtc - startUtc) / 86400000) + 1;
+        const isFirstDay = lunarDay === 1;
+        return {
+          monthName: matched.name,
+          dayName: LUNAR_DAY_NAMES[lunarDay] || '',
+          isFirstDay,
+          label: isFirstDay ? matched.name : (LUNAR_DAY_NAMES[lunarDay] || '')
+        };
+      }
+
+      // 常见印刷纸张与明信片尺寸预设（竖版基准宽×高 mm）
+      const SIZE_PRESETS = [
+        { id: 'a4', name: 'A4 标准', desc: '210 × 297 mm', w: 210, h: 297 },
+        { id: 'a5', name: 'A5 手账', desc: '148 × 210 mm', w: 148, h: 210 },
+        { id: 'a6', name: 'A6 口袋', desc: '105 × 148 mm', w: 105, h: 148 },
+        { id: 'postcard', name: '明信片 (标准)', desc: '100 × 148 mm', w: 100, h: 148 },
+        { id: 'postcard46', name: '4×6寸明信片', desc: '102 × 152 mm', w: 102, h: 152 },
+        { id: 'square', name: '方形台历', desc: '150 × 150 mm', w: 150, h: 150 },
+        { id: 'b5', name: 'B5 杂志', desc: '176 × 250 mm', w: 176, h: 250 },
+        { id: 'letter', name: 'US Letter', desc: '216 × 279 mm', w: 216, h: 279 }
+      ];
+
+      // 5 种排版形式定义
+      const LAYOUT_PRESETS = [
+        { id: 'classic', name: '经典画报', desc: '上下黄金比例，视觉与月历均衡舒展' },
+        { id: 'split', name: '左右分栏', desc: '双栏台历/明信片风格，图文并置利落' },
+        { id: 'editorial', name: '极简杂志', desc: '大号艺术数字题头 + 精致细线排布' },
+        { id: 'fullbleed', name: '全幅沉浸', desc: '全屏背景覆层 + 磨砂浮层月历卡片' },
+        { id: 'polaroid', name: '拍立得手账', desc: '相纸画框寄语 + 底部虚线备忘录' }
+      ];
+
+      // 6 套精选纸张与色彩主题
+      const THEME_PRESETS = [
+        {
+          id: 'warm-paper',
+          name: '暖白书纸',
+          swatch: ['#fdfcf9', '#1c1917', '#b45309'],
+          vars: {
+            '--theme-bg': '#fdfcf9',
+            '--theme-surface': '#f4f0e8',
+            '--theme-text': '#1c1917',
+            '--theme-muted': '#78716c',
+            '--theme-accent': '#b45309',
+            '--theme-holiday': '#c2410c',
+            '--theme-holiday-bg': 'rgba(194, 65, 12, 0.08)',
+            '--theme-border': 'rgba(28, 25, 23, 0.13)',
+            '--theme-glass': 'rgba(253, 252, 249, 0.89)'
+          }
+        },
+        {
+          id: 'sage-botanical',
+          name: '莫兰迪绿',
+          swatch: ['#f6f8f5', '#1f3328', '#3f6a52'],
+          vars: {
+            '--theme-bg': '#f6f8f5',
+            '--theme-surface': '#e9efe7',
+            '--theme-text': '#1f3328',
+            '--theme-muted': '#5b7265',
+            '--theme-accent': '#3f6a52',
+            '--theme-holiday': '#b84a39',
+            '--theme-holiday-bg': 'rgba(184, 74, 57, 0.09)',
+            '--theme-border': 'rgba(31, 51, 40, 0.14)',
+            '--theme-glass': 'rgba(246, 248, 245, 0.90)'
+          }
+        },
+        {
+          id: 'terracotta',
+          name: '焦糖复古',
+          swatch: ['#fbf6f0', '#3d251e', '#b85437'],
+          vars: {
+            '--theme-bg': '#fbf6f0',
+            '--theme-surface': '#f3e6d8',
+            '--theme-text': '#3d251e',
+            '--theme-muted': '#8a685c',
+            '--theme-accent': '#b85437',
+            '--theme-holiday': '#a83226',
+            '--theme-holiday-bg': 'rgba(168, 50, 38, 0.09)',
+            '--theme-border': 'rgba(61, 37, 30, 0.14)',
+            '--theme-glass': 'rgba(251, 246, 240, 0.90)'
+          }
+        },
+        {
+          id: 'nordic-blue',
+          name: '静谧深蓝',
+          swatch: ['#f7f9fc', '#16263b', '#2b5b84'],
+          vars: {
+            '--theme-bg': '#f7f9fc',
+            '--theme-surface': '#e8eff7',
+            '--theme-text': '#16263b',
+            '--theme-muted': '#60748c',
+            '--theme-accent': '#2b5b84',
+            '--theme-holiday': '#c43e3e',
+            '--theme-holiday-bg': 'rgba(196, 62, 62, 0.08)',
+            '--theme-border': 'rgba(22, 38, 59, 0.14)',
+            '--theme-glass': 'rgba(247, 249, 252, 0.90)'
+          }
+        },
+        {
+          id: 'sakura-mist',
+          name: '浅樱柔粉',
+          swatch: ['#fdf8f9', '#3a242b', '#be5a76'],
+          vars: {
+            '--theme-bg': '#fdf8f9',
+            '--theme-surface': '#f7eaee',
+            '--theme-text': '#3a242b',
+            '--theme-muted': '#8c6974',
+            '--theme-accent': '#be5a76',
+            '--theme-holiday': '#c43c5e',
+            '--theme-holiday-bg': 'rgba(196, 60, 94, 0.08)',
+            '--theme-border': 'rgba(58, 36, 43, 0.13)',
+            '--theme-glass': 'rgba(253, 248, 249, 0.90)'
+          }
+        },
+        {
+          id: 'obsidian-gold',
+          name: '暗夜黑金',
+          swatch: ['#18181b', '#f5f5f4', '#d4a359'],
+          vars: {
+            '--theme-bg': '#18181b',
+            '--theme-surface': '#27272a',
+            '--theme-text': '#f5f5f4',
+            '--theme-muted': '#a1a1aa',
+            '--theme-accent': '#d4a359',
+            '--theme-holiday': '#f59e0b',
+            '--theme-holiday-bg': 'rgba(245, 158, 11, 0.16)',
+            '--theme-border': 'rgba(245, 245, 244, 0.16)',
+            '--theme-glass': 'rgba(24, 24, 27, 0.84)'
+          }
+        }
+      ];
+
+      /* ======================================================================
+         2. 12 幅原创极简季节矢量插画（SVG，无需外链图片，打印同样无限清晰）
+         ====================================================================== */
+      function getSeasonalArtSVG(monthIndex) {
+        const palettes = [
+          ['#e8eef2', '#9fb4c7', '#2f455c', '#c95c48'], // 1月 冬梅初雪
+          ['#f8ebe6', '#e6a593', '#a63429', '#eab308'], // 2月 新春红日
+          ['#eaf2ea', '#9ec2a5', '#3b664b', '#d9a441'], // 3月 春山新芽
+          ['#edf3f5', '#a9c8d6', '#3d6373', '#d4828f'], // 4月 春雨晴空
+          ['#ebf3e6', '#8db87d', '#2f5936', '#e09f3e'], // 5月 初夏繁叶
+          ['#e6f2f0', '#7db5ae', '#245954', '#e07a5f'], // 6月 清荷微风
+          ['#e5f0f7', '#5fa0c9', '#1b4965', '#f2a65a'], // 7月 盛夏海浪
+          ['#ebeaf5', '#8783b5', '#2c2954', '#f4c95d'], // 8月 仲夏星月
+          ['#f6efe4', '#d6b47e', '#6e4c23', '#c85a32'], // 9月 金秋明月
+          ['#f7eae2', '#d98862', '#7a331d', '#e6a947'], // 10月 丹枫层林
+          ['#f5f1e6', '#d9be6c', '#5c4b23', '#a66b38'], // 11月 银杏暖茶
+          ['#e8ecf0', '#8fa3b3', '#233442', '#d98c45']  // 12月 岁暮冬松
+        ];
+        const [bg, mid, deep, accent] = palettes[monthIndex % 12];
+
+        const motifs = [
+          // 1月：雪山与冬梅红点
+          `<rect width="800" height="500" fill="${bg}"/>
+           <circle cx="610" cy="135" r="56" fill="${accent}" opacity="0.88"/>
+           <path d="M0 390 Q200 220 420 360 T800 310 L800 500 L0 500 Z" fill="${mid}" opacity="0.65"/>
+           <path d="M0 430 Q260 310 530 410 T800 385 L800 500 L0 500 Z" fill="${deep}" opacity="0.85"/>
+           <g fill="#ffffff" opacity="0.85"><circle cx="150" cy="110" r="6"/><circle cx="240" cy="180" r="4"/><circle cx="420" cy="95" r="5"/><circle cx="690" cy="240" r="5"/><circle cx="320" cy="250" r="3.5"/></g>`,
+          // 2月：新春红日与灯笼几何
+          `<rect width="800" height="500" fill="${bg}"/>
+           <circle cx="400" cy="230" r="135" fill="${deep}" opacity="0.9"/>
+           <circle cx="400" cy="230" r="165" fill="none" stroke="${accent}" stroke-width="2.5" stroke-dasharray="8 8"/>
+           <path d="M0 420 Q200 350 400 410 T800 380 L800 500 L0 500 Z" fill="${mid}" opacity="0.7"/>
+           <rect x="396" y="0" width="8" height="95" fill="${accent}" opacity="0.85"/>`,
+          // 3月：春日层叠青岚
+          `<rect width="800" height="500" fill="${bg}"/>
+           <circle cx="220" cy="145" r="62" fill="${accent}" opacity="0.75"/>
+           <path d="M-20 350 C180 230 340 270 520 340 C660 390 740 290 820 320 L820 500 L-20 500 Z" fill="${mid}" opacity="0.7"/>
+           <path d="M-20 420 C210 320 430 350 610 415 C710 445 770 390 820 405 L820 500 L-20 500 Z" fill="${deep}" opacity="0.85"/>`,
+          // 4月：细雨斜线与花瓣弧影
+          `<rect width="800" height="500" fill="${bg}"/>
+           <circle cx="560" cy="190" r="105" fill="${accent}" opacity="0.45"/>
+           <circle cx="250" cy="300" r="140" fill="${mid}" opacity="0.45"/>
+           <g stroke="${deep}" stroke-width="2" opacity="0.35"><line x1="160" y1="40" x2="110" y2="210"/><line x1="290" y1="60" x2="240" y2="230"/><line x1="450" y1="30" x2="400" y2="200"/><line x1="620" y1="70" x2="570" y2="240"/></g>
+           <path d="M0 435 Q400 365 800 435 L800 500 L0 500 Z" fill="${deep}" opacity="0.8"/>`,
+          // 5月：初夏植物拱门与日光
+          `<rect width="800" height="500" fill="${bg}"/>
+           <path d="M230 500 L230 220 A170 170 0 0 1 570 220 L570 500 Z" fill="${mid}" opacity="0.5"/>
+           <circle cx="400" cy="195" r="70" fill="${accent}" opacity="0.85"/>
+           <path d="M160 500 Q340 310 510 500 Z" fill="${deep}" opacity="0.82"/>
+           <path d="M400 500 Q570 340 730 500 Z" fill="${deep}" opacity="0.55"/>`,
+          // 6月：清荷波纹
+          `<rect width="800" height="500" fill="${bg}"/>
+           <circle cx="400" cy="250" r="155" fill="${mid}" opacity="0.38"/>
+           <circle cx="400" cy="250" r="105" fill="${deep}" opacity="0.72"/>
+           <circle cx="465" cy="195" r="34" fill="${accent}" opacity="0.92"/>
+           <path d="M80 395 Q240 365 400 395 T720 395" fill="none" stroke="${deep}" stroke-width="3" opacity="0.4"/>
+           <path d="M140 430 Q300 405 460 430 T700 430" fill="none" stroke="${deep}" stroke-width="2" opacity="0.3"/>`,
+          // 7月：盛夏海浪与落日
+          `<rect width="800" height="500" fill="${bg}"/>
+           <circle cx="400" cy="215" r="92" fill="${accent}" opacity="0.92"/>
+           <path d="M0 290 Q100 250 200 290 T400 290 T600 290 T800 290 L800 500 L0 500 Z" fill="${mid}" opacity="0.7"/>
+           <path d="M0 365 Q100 325 200 365 T400 365 T600 365 T800 365 L800 500 L0 500 Z" fill="${deep}" opacity="0.88"/>`,
+          // 8月：仲夏夜空与新月
+          `<rect width="800" height="500" fill="${deep}"/>
+           <circle cx="545" cy="175" r="76" fill="${accent}"/>
+           <circle cx="578" cy="158" r="68" fill="${deep}"/>
+           <path d="M0 400 Q260 320 520 390 T800 360 L800 500 L0 500 Z" fill="${mid}" opacity="0.45"/>
+           <g fill="#ffffff" opacity="0.85"><circle cx="150" cy="120" r="4"/><circle cx="240" cy="200" r="2.5"/><circle cx="330" cy="95" r="3.5"/><circle cx="410" cy="230" r="2.5"/><circle cx="690" cy="270" r="3"/><circle cx="190" cy="295" r="2"/></g>`,
+          // 9月：金秋满月与远山
+          `<rect width="800" height="500" fill="${bg}"/>
+           <circle cx="400" cy="205" r="102" fill="${mid}" opacity="0.82"/>
+           <circle cx="400" cy="205" r="68" fill="${accent}" opacity="0.72"/>
+           <path d="M0 370 Q240 280 460 365 T800 325 L800 500 L0 500 Z" fill="${deep}" opacity="0.85"/>`,
+          // 10月：丹枫几何与暖阳
+          `<rect width="800" height="500" fill="${bg}"/>
+           <circle cx="260" cy="210" r="118" fill="${accent}" opacity="0.65"/>
+           <circle cx="490" cy="270" r="145" fill="${mid}" opacity="0.72"/>
+           <path d="M0 430 L800 350 L800 500 L0 500 Z" fill="${deep}" opacity="0.84"/>`,
+          // 11月：银杏扇影与静谧光斑
+          `<rect width="800" height="500" fill="${bg}"/>
+           <path d="M400 430 L210 175 A235 235 0 0 1 590 175 Z" fill="${mid}" opacity="0.78"/>
+           <path d="M400 430 L285 245 A145 145 0 0 1 515 245 Z" fill="${accent}" opacity="0.62"/>
+           <line x1="400" y1="430" x2="400" y2="500" stroke="${deep}" stroke-width="6"/>`,
+          // 12月：岁暮冬松与暖光
+          `<rect width="800" height="500" fill="${bg}"/>
+           <circle cx="585" cy="145" r="58" fill="${accent}" opacity="0.88"/>
+           <polygon points="240,120 130,380 350,380" fill="${deep}" opacity="0.82"/>
+           <polygon points="365,180 265,410 465,410" fill="${mid}" opacity="0.88"/>
+           <rect x="0" y="395" width="800" height="105" fill="${deep}" opacity="0.9"/>`
+        ];
+
+        return `<svg viewBox="0 0 800 500" preserveAspectRatio="xMidYMid slice" class="w-full h-full block" xmlns="http://www.w3.org/2000/svg">${motifs[monthIndex % 12]}</svg>`;
+      }
+
+      /* ======================================================================
+         3. 应用状态管理
+         ====================================================================== */
+      function createDefaultMonthState(index) {
+        const def = DEFAULT_MONTH_CONTENT[index];
+        return {
+          mode: 'image-text', // 'image-text' | 'text-only'
+          layout: 'classic',  // 'classic' | 'split' | 'editorial' | 'fullbleed' | 'polaroid'
+          subtitle: def.subtitle,
+          quote: def.quote,
+          footer: def.footer,
+          imageData: null,    // 用户上传图片的压缩 DataURL
+          imageFit: 'cover',  // 'cover' | 'contain'
+          imageFilter: 'none',
+          imagePosX: 50,
+          imagePosY: 50
+        };
+      }
+
+      function createDefaultState() {
+        return {
+          currentMonth: 0,           // 0..11
+          viewMode: 'single',        // 'single' | 'all'
+          sizePresetId: 'a4',
+          orientation: 'portrait',   // 'portrait' | 'landscape'
+          customW: 210,
+          customH: 297,
+          themeId: 'warm-paper',
+          fontStyle: 'serif',        // 'serif' | 'sans'
+          weekStart: 1,              // 1=周一, 0=周日
+          showLunar: true,
+          showHolidays: true,
+          showFestivals: true,
+          showEnglish: true,
+          zoomMultiplier: 1,
+          months: Array.from({ length: 12 }, (_, i) => createDefaultMonthState(i))
+        };
+      }
+
+      let state = loadState();
+      let exportFormat = 'pdf'; // 'pdf' | 'png'
+      let exportScope = 'all';  // 'all' | 'current'
+      let exportScale = 2;      // 2 | 3
+      let isExporting = false;
+      let pendingResetAction = null;
+
+      function loadState() {
+        const fallback = createDefaultState();
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return fallback;
+          const parsed = JSON.parse(raw);
+          const merged = { ...fallback, ...parsed };
+          if (!Array.isArray(merged.months) || merged.months.length !== 12) {
+            merged.months = fallback.months;
+          } else {
+            merged.months = merged.months.map((m, i) => ({
+              ...createDefaultMonthState(i),
+              ...m
+            }));
+          }
+          return merged;
+        } catch (err) {
+          return fallback;
+        }
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (err) {
+          // 如果用户上传了多张高分辨率照片超出 localStorage 配额，降级仅保存文字配置，不丢失当前内存图片
+          try {
+            const lightState = {
+              ...state,
+              months: state.months.map(m => ({ ...m, imageData: null }))
+            };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(lightState));
+          } catch (_) {
+            // 忽略隐私模式等禁用存储情况
+          }
+        }
+      }
+
+      /* ======================================================================
+         4. 尺寸计算
+         ====================================================================== */
+      function getCanvasDimensions() {
+        let w = state.customW;
+        let h = state.customH;
+        const preset = SIZE_PRESETS.find(p => p.id === state.sizePresetId);
+        if (preset) {
+          w = preset.w;
+          h = preset.h;
+        }
+        // 根据方向自动校正宽高（方形除外）
+        if (w !== h) {
+          const minDim = Math.min(w, h);
+          const maxDim = Math.max(w, h);
+          if (state.orientation === 'landscape') {
+            w = maxDim;
+            h = minDim;
+          } else {
+            w = minDim;
+            h = maxDim;
+          }
+        }
+        const shortSide = Math.min(w, h);
+        const unit = shortSide / 100; // 1u = 短边 1%
+        return {
+          w,
+          h,
+          unit,
+          isLandscape: w > h * 1.04,
+          label: preset ? preset.name : '自定义画布'
+        };
+      }
+
+      /* ======================================================================
+         5. 日历数据生成（精准计算 2027 每一天及农历）
+         ====================================================================== */
+      function getMonthGridData(monthIndex) {
+        const firstDayOfWeek = new Date(YEAR, monthIndex, 1).getDay(); // 0=Sun..6=Sat
+        const daysInMonth = new Date(YEAR, monthIndex + 1, 0).getDate();
+        const leadingBlanks = state.weekStart === 1
+          ? (firstDayOfWeek === 0 ? 6 : firstDayOfWeek - 1)
+          : firstDayOfWeek;
+
+        const cells = [];
+        for (let i = 0; i < leadingBlanks; i++) {
+          cells.push({ empty: true });
+        }
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dow = new Date(YEAR, monthIndex, d).getDay();
+          const key = `${monthIndex + 1}-${d}`;
+          const holiday = state.showHolidays ? HOLIDAYS_2027[key] : null;
+          const festival = state.showFestivals ? FESTIVALS_2027[key] : null;
+          const lunar = state.showLunar ? getLunarInfo2027(monthIndex, d) : null;
+          const isWeekend = dow === 0 || dow === 6;
+
+          let subLabel = '';
+          let isLunarFirst = false;
+          if (holiday && holiday.name) {
+            subLabel = holiday.name;
+          } else if (festival) {
+            subLabel = festival;
+          } else if (lunar) {
+            subLabel = lunar.label;
+            isLunarFirst = lunar.isFirstDay;
+          }
+
+          cells.push({
+            empty: false,
+            day: d,
+            isWeekend,
+            holidayType: holiday ? holiday.type : null, // 'rest' | 'work' | null
+            isLunarFirst,
+            subLabel
+          });
+        }
+
+        const totalRows = Math.ceil(cells.length / 7);
+        while (cells.length < totalRows * 7) {
+          cells.push({ empty: true });
+        }
+
+        return { cells, totalRows };
+      }
+
+      /* ======================================================================
+         6. 月历 HTML 渲染引擎（同时服务单月预览、12月总览与1:1打印）
+         ====================================================================== */
+      function escapeHTML(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function renderPhotoMarkup(monthIndex, mData, extraClass = '') {
+        if (mData.imageData) {
+          const fitClass = mData.imageFit === 'contain' ? 'object-contain' : 'object-cover';
+          const filterClass = `img-filter-${mData.imageFilter || 'none'}`;
+          return `
+            <img
+              src="${mData.imageData}"
+              alt="${YEAR}年${monthIndex + 1}月配图"
+              class="cal-photo-img ${fitClass} ${filterClass} ${extraClass}"
+              style="object-position: ${mData.imagePosX}% ${mData.imagePosY}%;"
+            />
+          `;
+        }
+        return `<div class="w-full h-full ${extraClass}">${getSeasonalArtSVG(monthIndex)}</div>`;
+      }
+
+      function renderCalendarGridHTML(monthIndex) {
+        const { cells, totalRows } = getMonthGridData(monthIndex);
+        const weekdays = state.weekStart === 1
+          ? ['一', '二', '三', '四', '五', '六', '日']
+          : ['日', '一', '二', '三', '四', '五', '六'];
+
+        const weekdayHtml = weekdays.map((label, idx) => {
+          const isWk = state.weekStart === 1 ? (idx >= 5) : (idx === 0 || idx === 6);
+          return `<div class="cal-weekday ${isWk ? 'is-weekend' : ''}">${label}</div>`;
+        }).join('');
+
+        const daysHtml = cells.map(cell => {
+          if (cell.empty) {
+            return `<div class="cal-day-cell"></div>`;
+          }
+          const isRest = cell.holidayType === 'rest';
+          const isWork = cell.holidayType === 'work';
+          const cls = [
+            'cal-day-cell',
+            cell.isWeekend && !isWork ? 'is-weekend' : '',
+            isRest ? 'is-holiday' : '',
+            cell.isLunarFirst ? 'is-lunar-first' : ''
+          ].filter(Boolean).join(' ');
+
+          const badgeHtml = isRest
+            ? `<span class="cal-badge cal-badge-rest">休</span>`
+            : (isWork ? `<span class="cal-badge cal-badge-work">班</span>` : '');
+
+          const subHtml = cell.subLabel
+            ? `<span class="cal-day-sub">${escapeHTML(cell.subLabel)}</span>`
+            : '';
+
+          return `
+            <div class="${cls}">
+              ${badgeHtml}
+              <span class="cal-day-num">${cell.day}</span>
+              ${subHtml}
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <div class="cal-grid-wrap">
+            <div class="cal-weekdays">${weekdayHtml}</div>
+            <div class="cal-days" style="grid-template-rows: repeat(${totalRows}, 1fr);">${daysHtml}</div>
+          </div>
+        `;
+      }
+
+      function renderMonthSheetHTML(monthIndex) {
+        const m = state.months[monthIndex];
+        const dim = getCanvasDimensions();
+        const theme = THEME_PRESETS.find(t => t.id === state.themeId) || THEME_PRESETS[0];
+
+        const monthNumStr = String(monthIndex + 1).padStart(2, '0');
+        const cnMonth = MONTH_NAMES_CN[monthIndex];
+        const enMonth = state.showEnglish ? MONTH_NAMES_EN[monthIndex] : '';
+        const subtitle = escapeHTML(m.subtitle);
+        const quote = escapeHTML(m.quote).replace(/\n/g, '<br/>');
+        const footer = escapeHTML(m.footer);
+        const isImageText = m.mode === 'image-text';
+
+        const themeInlineStyle = Object.entries(theme.vars)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join('; ');
+
+        const rootStyle = `--w-mm: ${dim.w}; --h-mm: ${dim.h}; --u: ${dim.unit}; ${themeInlineStyle};`;
+        const rootClasses = [
+          'cal-sheet',
+          `layout-${m.layout}`,
+          `font-style-${state.fontStyle}`,
+          dim.isLandscape ? 'is-landscape' : ''
+        ].filter(Boolean).join(' ');
+
+        const gridHTML = renderCalendarGridHTML(monthIndex);
+        let bodyHTML = '';
+
+        /* ---------------- 模板 1：经典画报 (classic) ---------------- */
+        if (m.layout === 'classic') {
+          const topBlock = isImageText
+            ? `<div class="classic-hero">
+                 <div class="cal-photo-box w-full h-full">
+                   ${renderPhotoMarkup(monthIndex, m)}
+                 </div>
+               </div>`
+            : `<div class="classic-text-hero">
+                 <div style="font-size: calc(var(--u) * 2.2mm); letter-spacing: 0.18em; color: var(--theme-accent); font-weight: 600; margin-bottom: calc(var(--u) * 1.4mm);">
+                   ${YEAR} ${enMonth ? '· ' + enMonth : ''}
+                 </div>
+                 <div style="font-size: calc(var(--u) * 5.2mm); font-weight: 700; line-height: 1.25; margin-bottom: calc(var(--u) * 1.8mm);">
+                   ${subtitle || cnMonth}
+                 </div>
+                 <div style="font-size: calc(var(--u) * 2.65mm); color: var(--theme-muted); line-height: 1.65;">
+                   ${quote}
+                 </div>
+               </div>`;
+
+          const headerRow = `
+            <div style="display:flex; align-items:flex-end; justify-content:space-between; gap: calc(var(--u) * 3mm); flex-shrink:0;">
+              <div style="display:flex; align-items:baseline; gap: calc(var(--u) * 2mm);">
+                <span style="font-size: calc(var(--u) * 8.2mm); font-weight: 700; line-height: 0.95; color: var(--theme-accent);">${monthNumStr}</span>
+                <div>
+                  <div style="font-size: calc(var(--u) * 3.8mm); font-weight: 700; line-height: 1.1;">${cnMonth}</div>
+                  ${enMonth ? `<div style="font-size: calc(var(--u) * 1.9mm); letter-spacing: 0.14em; color: var(--theme-muted);">${enMonth} ${YEAR}</div>` : `<div style="font-size: calc(var(--u) * 1.9mm); color: var(--theme-muted);">${YEAR}</div>`}
+                </div>
+              </div>
+              ${isImageText ? `
+                <div style="text-align:right; max-width: 56%;">
+                  <div style="font-size: calc(var(--u) * 2.6mm); font-weight: 600;">${subtitle}</div>
+                  <div style="font-size: calc(var(--u) * 2.05mm); color: var(--theme-muted); line-height: 1.45; margin-top: calc(var(--u) * 0.5mm);">${quote}</div>
+                </div>` : ''}
+            </div>
+          `;
+
+          bodyHTML = `
+            <div class="cal-inner">
+              ${topBlock}
+              ${headerRow}
+              ${gridHTML}
+              ${footer ? `<div class="cal-footer-bar"><span>${footer}</span><span>${YEAR} / ${monthNumStr}</span></div>` : ''}
+            </div>
+          `;
+        }
+
+        /* ---------------- 模板 2：左右分栏 (split) ---------------- */
+        else if (m.layout === 'split') {
+          const leftPanel = isImageText
+            ? `<div class="split-left">
+                 <div class="cal-photo-box" style="flex: 1 1 auto; min-height: 0;">
+                   ${renderPhotoMarkup(monthIndex, m)}
+                 </div>
+                 <div style="flex-shrink:0; padding-top: calc(var(--u) * 0.6mm);">
+                   <div style="font-size: calc(var(--u) * 2.85mm); font-weight: 700; color: var(--theme-text);">${subtitle}</div>
+                   <div style="font-size: calc(var(--u) * 2.15mm); color: var(--theme-muted); line-height: 1.55; margin-top: calc(var(--u) * 0.8mm);">${quote}</div>
+                 </div>
+               </div>`
+            : `<div class="split-left" style="background-color: var(--theme-surface); border-radius: calc(var(--u) * 1.8mm); padding: calc(var(--u) * 3.8mm); justify-content: space-between;">
+                 <div>
+                   <div style="font-size: calc(var(--u) * 2.1mm); letter-spacing: 0.16em; color: var(--theme-accent); font-weight: 600;">${YEAR}</div>
+                   <div style="font-size: calc(var(--u) * 11mm); font-weight: 700; line-height: 1; margin-top: calc(var(--u) * 1.2mm); color: var(--theme-text);">${monthNumStr}</div>
+                   <div style="font-size: calc(var(--u) * 3.8mm); font-weight: 600; margin-top: calc(var(--u) * 1.2mm);">${cnMonth}</div>
+                   ${enMonth ? `<div style="font-size: calc(var(--u) * 1.9mm); letter-spacing: 0.14em; color: var(--theme-muted); margin-top: calc(var(--u) * 0.4mm);">${enMonth}</div>` : ''}
+                 </div>
+                 <div style="border-top: calc(var(--u) * 0.25mm) solid var(--theme-border); padding-top: calc(var(--u) * 2.4mm);">
+                   <div style="font-size: calc(var(--u) * 2.9mm); font-weight: 700; margin-bottom: calc(var(--u) * 1.2mm);">${subtitle}</div>
+                   <div style="font-size: calc(var(--u) * 2.25mm); color: var(--theme-muted); line-height: 1.65;">${quote}</div>
+                 </div>
+                 <div class="memo-lines" style="flex: 0 0 24%; margin-top: calc(var(--u) * 1.5mm);">
+                   <div class="memo-line"></div>
+                   <div class="memo-line"></div>
+                   <div class="memo-line"></div>
+                 </div>
+               </div>`;
+
+          const rightHeader = `
+            <div style="display:flex; justify-content:space-between; align-items:flex-end; border-bottom: calc(var(--u) * 0.35mm) solid var(--theme-text); padding-bottom: calc(var(--u) * 1.4mm); flex-shrink:0;">
+              <div>
+                <div style="font-size: calc(var(--u) * 5.2mm); font-weight: 700; line-height: 1;">${isImageText ? `${monthNumStr} · ${cnMonth}` : `${cnMonth}日历`}</div>
+              </div>
+              <div style="font-size: calc(var(--u) * 2.0mm); letter-spacing: 0.12em; color: var(--theme-muted);">${enMonth || YEAR}</div>
+            </div>
+          `;
+
+          bodyHTML = `
+            <div class="cal-inner">
+              ${leftPanel}
+              <div class="split-right">
+                ${rightHeader}
+                ${gridHTML}
+                ${footer ? `<div class="cal-footer-bar"><span>${footer}</span><span>${YEAR}</span></div>` : ''}
+              </div>
+            </div>
+          `;
+        }
+
+        /* ---------------- 模板 3：极简杂志 (editorial) ---------------- */
+        else if (m.layout === 'editorial') {
+          const midSection = isImageText
+            ? `<div class="editorial-mid">
+                 <div class="cal-photo-box" style="width: 64%; height: 100%; border-radius: calc(var(--u) * 0.6mm);">
+                   ${renderPhotoMarkup(monthIndex, m)}
+                 </div>
+                 <div style="width: 36%; display:flex; flex-direction:column; justify-content:space-between; padding-left: calc(var(--u) * 1mm);">
+                   <div>
+                     <div style="width: calc(var(--u) * 6mm); height: calc(var(--u) * 0.45mm); background: var(--theme-accent); margin-bottom: calc(var(--u) * 1.6mm);"></div>
+                     <div style="font-size: calc(var(--u) * 3.0mm); font-weight: 700; line-height: 1.3;">${subtitle}</div>
+                   </div>
+                   <div style="font-size: calc(var(--u) * 2.15mm); color: var(--theme-muted); line-height: 1.6;">
+                     ${quote}
+                   </div>
+                 </div>
+               </div>`
+            : `<div class="editorial-text-mid">
+                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap: calc(var(--u) * 4mm);">
+                   <div style="font-size: calc(var(--u) * 3.6mm); font-weight: 700; max-width: 40%; line-height: 1.35;">${subtitle}</div>
+                   <div style="font-size: calc(var(--u) * 2.35mm); color: var(--theme-muted); max-width: 58%; line-height: 1.65; text-align:right;">${quote}</div>
+                 </div>
+                 <div class="memo-lines" style="margin-top: calc(var(--u) * 2.4mm);">
+                   <div class="memo-line"></div>
+                   <div class="memo-line"></div>
+                 </div>
+               </div>`;
+
+          bodyHTML = `
+            <div class="cal-inner">
+              <div class="editorial-header">
+                <div style="display:flex; align-items:baseline; gap: calc(var(--u) * 2.4mm);">
+                  <span style="font-size: calc(var(--u) * 11.2mm); font-weight: 700; line-height: 0.85; letter-spacing: -0.04em;">${monthNumStr}</span>
+                  <div>
+                    <div style="font-size: calc(var(--u) * 3.8mm); font-weight: 700;">${cnMonth}</div>
+                    ${enMonth ? `<div style="font-size: calc(var(--u) * 2.0mm); letter-spacing: 0.18em; color: var(--theme-muted);">${enMonth}</div>` : ''}
+                  </div>
+                </div>
+                <div style="text-align:right;">
+                  <div style="font-size: calc(var(--u) * 3.4mm); font-weight: 600; letter-spacing: 0.08em; color: var(--theme-accent);">${YEAR}</div>
+                  <div style="font-size: calc(var(--u) * 1.85mm); color: var(--theme-muted);">CALENDAR</div>
+                </div>
+              </div>
+              ${midSection}
+              ${gridHTML}
+              ${footer ? `<div class="cal-footer-bar"><span>${footer}</span><span>ISSUE ${monthNumStr} / 12</span></div>` : ''}
+            </div>
+          `;
+        }
+
+        /* ---------------- 模板 4：全幅沉浸 (fullbleed) ---------------- */
+        else if (m.layout === 'fullbleed') {
+          const bgLayer = isImageText
+            ? `<div class="fullbleed-bg">${renderPhotoMarkup(monthIndex, m)}</div>
+               <div class="fullbleed-scrim"></div>`
+            : `<div class="fullbleed-bg" style="background: radial-gradient(circle at 20% 20%, var(--theme-surface) 0%, var(--theme-bg) 75%);">
+                 <div style="position:absolute; right: calc(var(--u) * 4mm); top: calc(var(--u) * -2mm); font-size: calc(var(--u) * 38mm); font-weight: 700; line-height: 1; color: var(--theme-accent); opacity: 0.10; pointer-events:none;">${monthNumStr}</div>
+               </div>`;
+
+          const topTextColor = isImageText ? '#ffffff' : 'var(--theme-text)';
+          const topSubColor = isImageText ? 'rgba(255,255,255,0.88)' : 'var(--theme-muted)';
+          const topShadow = isImageText ? 'text-shadow: 0 2px 10px rgba(0,0,0,0.28);' : '';
+
+          bodyHTML = `
+            ${bgLayer}
+            <div class="cal-inner" style="justify-content: space-between;">
+              <div class="fullbleed-top" style="display:flex; flex-direction:column; gap: calc(var(--u) * 1.8mm); color: ${topTextColor}; ${topShadow}">
+                <div style="display:flex; align-items:baseline; justify-content:space-between;">
+                  <div style="display:flex; align-items:baseline; gap: calc(var(--u) * 2mm);">
+                    <span style="font-size: calc(var(--u) * 10.5mm); font-weight: 700; line-height: 0.9;">${monthNumStr}</span>
+                    <span style="font-size: calc(var(--u) * 4.2mm); font-weight: 600;">${cnMonth}</span>
+                  </div>
+                  <span style="font-size: calc(var(--u) * 2.4mm); letter-spacing: 0.16em; opacity: 0.92;">${enMonth ? `${enMonth} · ` : ''}${YEAR}</span>
+                </div>
+                <div style="margin-top: calc(var(--u) * 1.4mm); max-width: 88%;">
+                  <div style="font-size: calc(var(--u) * 3.3mm); font-weight: 700;">${subtitle}</div>
+                  <div style="font-size: calc(var(--u) * 2.35mm); color: ${topSubColor}; line-height: 1.6; margin-top: calc(var(--u) * 0.8mm);">${quote}</div>
+                </div>
+              </div>
+
+              <div class="fullbleed-glass">
+                ${gridHTML}
+                ${footer ? `<div class="cal-footer-bar" style="margin-top: calc(var(--u) * 1.2mm);"><span>${footer}</span><span>${YEAR}.${monthNumStr}</span></div>` : ''}
+              </div>
+            </div>
+          `;
+        }
+
+        /* ---------------- 模板 5：拍立得手账 (polaroid) ---------------- */
+        else if (m.layout === 'polaroid') {
+          const cardContent = isImageText
+            ? `<div class="polaroid-frame" style="height: ${dim.isLandscape ? '88%' : '45%'}; flex-shrink:0;">
+                 <div class="cal-photo-box" style="flex: 1 1 auto; min-height: 0; border-radius: calc(var(--u) * 0.5mm);">
+                   ${renderPhotoMarkup(monthIndex, m)}
+                 </div>
+                 <div style="display:flex; justify-content:space-between; align-items:flex-end; gap: calc(var(--u) * 2mm);">
+                   <div>
+                     <div style="font-size: calc(var(--u) * 2.65mm); font-weight: 700; color: #1c1917;">${subtitle}</div>
+                     <div style="font-size: calc(var(--u) * 2.0mm); color: #57534e; line-height: 1.45; margin-top: calc(var(--u) * 0.4mm);">${quote}</div>
+                   </div>
+                   <div style="font-size: calc(var(--u) * 2.0mm); color: #a8a29e; white-space:nowrap;">${YEAR}.${monthNumStr}</div>
+                 </div>
+               </div>`
+            : `<div class="polaroid-frame" style="height: ${dim.isLandscape ? '88%' : '35%'}; flex-shrink:0; justify-content: space-between; padding: calc(var(--u) * 3.5mm);">
+                 <div>
+                   <div style="font-size: calc(var(--u) * 2.0mm); letter-spacing: 0.14em; color: #a8a29e; margin-bottom: calc(var(--u) * 1mm);">MONTHLY JOURNAL · ${YEAR}.${monthNumStr}</div>
+                   <div style="font-size: calc(var(--u) * 4.2mm); font-weight: 700; color: #1c1917;">${subtitle}</div>
+                   <div style="font-size: calc(var(--u) * 2.4mm); color: #57534e; line-height: 1.65; margin-top: calc(var(--u) * 1.4mm);">${quote}</div>
+                 </div>
+                 <div class="memo-lines" style="margin-top: calc(var(--u) * 2mm);">
+                   <div class="memo-line" style="border-color: rgba(0,0,0,0.16);"></div>
+                   <div class="memo-line" style="border-color: rgba(0,0,0,0.16);"></div>
+                   <div class="memo-line" style="border-color: rgba(0,0,0,0.16);"></div>
+                 </div>
+               </div>`;
+
+          const journalHeader = `
+            <div style="display:flex; justify-content:space-between; align-items:baseline; flex-shrink:0;">
+              <div style="display:flex; align-items:baseline; gap: calc(var(--u) * 1.8mm);">
+                <span style="font-size: calc(var(--u) * 6.4mm); font-weight: 700; color: var(--theme-accent); line-height: 1;">${monthNumStr}</span>
+                <span style="font-size: calc(var(--u) * 3.5mm); font-weight: 700;">${cnMonth}</span>
+              </div>
+              <span style="font-size: calc(var(--u) * 2.0mm); letter-spacing: 0.14em; color: var(--theme-muted);">${enMonth || YEAR}</span>
+            </div>
+          `;
+
+          const bottomMemo = `
+            <div style="flex-shrink:0; padding-top: calc(var(--u) * 1.2mm);">
+              <div style="font-size: calc(var(--u) * 1.85mm); color: var(--theme-muted); margin-bottom: calc(var(--u) * 0.8mm); display:flex; justify-content:space-between;">
+                <span>NOTES / 本月备忘</span>
+                <span>${footer}</span>
+              </div>
+              <div class="memo-line" style="min-height: calc(var(--u) * 2.6mm);"></div>
+            </div>
+          `;
+
+          if (dim.isLandscape) {
+            bodyHTML = `
+              <div class="cal-inner" style="background-color: var(--theme-surface);">
+                <div class="polaroid-col-a">${cardContent}</div>
+                <div class="polaroid-col-b">
+                  ${journalHeader}
+                  ${gridHTML}
+                  ${bottomMemo}
+                </div>
+              </div>
+            `;
+          } else {
+            bodyHTML = `
+              <div class="cal-inner" style="background-color: var(--theme-surface);">
+                ${cardContent}
+                ${journalHeader}
+                ${gridHTML}
+                ${bottomMemo}
+              </div>
+            `;
+          }
+        }
+
+        return `<div class="${rootClasses}" style="${rootStyle}">${bodyHTML}</div>`;
+      }
+
+      /* ======================================================================
+         7. 缩放与响应式舞台渲染
+         ====================================================================== */
+      function renderSingleStage() {
+        const mount = document.getElementById('single-canvas-mount');
+        const stage = document.getElementById('single-stage');
+        if (!mount || !stage) return;
+
+        const dim = getCanvasDimensions();
+        const naturalW = dim.w * MM_TO_PX;
+        const naturalH = dim.h * MM_TO_PX;
+
+        // 计算适合当前屏幕/手机容器的最大显示尺寸
+        const isDesktop = window.innerWidth >= 1024;
+        const availW = Math.max(240, stage.clientWidth - (isDesktop ? 140 : 32));
+        const availH = isDesktop
+          ? Math.max(280, stage.clientHeight - 86)
+          : Math.min(window.innerHeight * 0.56, 520);
+
+        const fitScale = Math.min(availW / naturalW, availH / naturalH, 1.35);
+        const finalScale = Math.max(0.18, fitScale * (isDesktop ? state.zoomMultiplier : 1));
+
+        mount.style.width = `${Math.round(naturalW * finalScale)}px`;
+        mount.style.height = `${Math.round(naturalH * finalScale)}px`;
+        mount.innerHTML = `
+          <div class="preview-scale-inner" style="width:${naturalW}px; height:${naturalH}px; transform:scale(${finalScale});">
+            ${renderMonthSheetHTML(state.currentMonth)}
+          </div>
+        `;
+
+        // 更新状态栏文案
+        const statusEl = document.getElementById('stage-status-label');
+        if (statusEl) {
+          statusEl.textContent = `第 ${state.currentMonth + 1} / 12 页 · ${YEAR}年${state.currentMonth + 1}月 (${dim.w}×${dim.h}mm)`;
+        }
+      }
+
+      function renderAllMonthsStage() {
+        const grid = document.getElementById('all-months-grid');
+        if (!grid) return;
+
+        const dim = getCanvasDimensions();
+        const naturalW = dim.w * MM_TO_PX;
+        const naturalH = dim.h * MM_TO_PX;
+
+        // 先构建 12 个卡片壳子，再根据实际列宽精准等比缩放每一页
+        grid.innerHTML = state.months.map((m, idx) => {
+          const isCurrent = idx === state.currentMonth;
+          const modeLabel = m.mode === 'image-text' ? '图文' : '纯字';
+          const layoutObj = LAYOUT_PRESETS.find(l => l.id === m.layout);
+          return `
+            <div data-month-card="${idx}" class="group cursor-pointer bg-white rounded-2xl p-3 border-2 transition-all hover:shadow-lg ${isCurrent ? 'border-stone-900 shadow-md' : 'border-stone-200/80 hover:border-stone-400'}">
+              <div class="flex items-center justify-between mb-2.5">
+                <div class="flex items-center gap-2">
+                  <span class="w-6 h-6 rounded-lg ${isCurrent ? 'bg-stone-900 text-white' : 'bg-stone-100 text-stone-700'} text-xs font-bold flex items-center justify-center">${idx + 1}</span>
+                  <span class="text-xs font-bold text-stone-800">${MONTH_NAMES_CN[idx]}</span>
+                </div>
+                <div class="flex items-center gap-1">
+                  <span class="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 font-medium">${modeLabel} · ${layoutObj ? layoutObj.name : ''}</span>
+                </div>
+              </div>
+              <div class="thumb-slot w-full flex justify-center bg-stone-100/70 rounded-xl p-2 overflow-hidden">
+                <div class="thumb-wrapper preview-stage-wrapper" data-month-idx="${idx}"></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        // 计算每个缩略图精确缩放比例
+        const wrappers = grid.querySelectorAll('.thumb-wrapper');
+        wrappers.forEach(wrap => {
+          const idx = Number(wrap.getAttribute('data-month-idx'));
+          const slot = wrap.parentElement;
+          const maxW = Math.max(180, slot.clientWidth - 16);
+          const maxH = 340;
+          const scale = Math.min(maxW / naturalW, maxH / naturalH);
+          wrap.style.width = `${Math.round(naturalW * scale)}px`;
+          wrap.style.height = `${Math.round(naturalH * scale)}px`;
+          wrap.innerHTML = `
+            <div class="preview-scale-inner" style="width:${naturalW}px; height:${naturalH}px; transform:scale(${scale});">
+              ${renderMonthSheetHTML(idx)}
+            </div>
+          `;
+        });
+
+        // 绑定点击卡片跳转单月编辑
+        grid.querySelectorAll('[data-month-card]').forEach(card => {
+          card.addEventListener('click', () => {
+            state.currentMonth = Number(card.getAttribute('data-month-card'));
+            state.viewMode = 'single';
+            saveState();
+            renderAll();
+            showToast(`已切换至 ${state.currentMonth + 1} 月编辑`);
+          });
+        });
+
+        const metaEl = document.getElementById('all-stage-meta');
+        if (metaEl) {
+          metaEl.textContent = `${dim.label} · ${dim.w}×${dim.h} mm · 共 12 页`;
+        }
+      }
+
+      /* ======================================================================
+         8. 控制面板 UI 同步渲染
+         ====================================================================== */
+      function renderMonthPills() {
+        const container = document.getElementById('month-pills');
+        if (!container) return;
+        container.innerHTML = Array.from({ length: 12 }, (_, idx) => {
+          const active = idx === state.currentMonth;
+          return `
+            <button
+              type="button"
+              data-month-pill="${idx}"
+              class="px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-all shrink-0 ${
+                active
+                  ? 'bg-stone-900 text-white shadow-sm'
+                  : 'bg-stone-100 text-stone-600 hover:bg-stone-200 hover:text-stone-900'
+              }"
+            >
+              ${idx + 1}月
+            </button>
+          `;
+        }).join('');
+
+        container.querySelectorAll('[data-month-pill]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.currentMonth = Number(btn.getAttribute('data-month-pill'));
+            saveState();
+            renderAll();
+          });
+        });
+
+        // 手机端自动将当前月份胶囊滚入视野
+        const activePill = container.querySelector(`[data-month-pill="${state.currentMonth}"]`);
+        if (activePill && activePill.scrollIntoView) {
+          activePill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        }
+      }
+
+      function renderInspectorControls() {
+        const m = state.months[state.currentMonth];
+        const dim = getCanvasDimensions();
+
+        // 顶栏尺寸提示
+        document.getElementById('header-size-badge').textContent =
+          `${dim.label} ${dim.w === dim.h ? '方形' : (dim.isLandscape ? '横版' : '竖版')} · ${dim.w}×${dim.h} mm`;
+
+        // 视图按钮状态
+        const btnSingle = document.getElementById('btn-view-single');
+        const btnAll = document.getElementById('btn-view-all');
+        if (state.viewMode === 'single') {
+          btnSingle.className = 'px-2.5 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg transition-all bg-white text-stone-900 shadow-sm';
+          btnAll.className = 'px-2.5 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg transition-all text-stone-600 hover:text-stone-900';
+          document.getElementById('single-stage').classList.remove('hidden');
+          document.getElementById('all-stage').classList.add('hidden');
+        } else {
+          btnAll.className = 'px-2.5 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg transition-all bg-white text-stone-900 shadow-sm';
+          btnSingle.className = 'px-2.5 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg transition-all text-stone-600 hover:text-stone-900';
+          document.getElementById('single-stage').classList.add('hidden');
+          document.getElementById('all-stage').classList.remove('hidden');
+        }
+
+        // 当前编辑月份提示
+        document.getElementById('editing-month-name').textContent = `${YEAR}年 ${state.currentMonth + 1}月 (${MONTH_NAMES_CN[state.currentMonth]})`;
+        document.getElementById('editing-month-badge').textContent = String(state.currentMonth + 1).padStart(2, '0');
+
+        // 模式按钮：图文混排 vs 纯文字
+        const btnImgText = document.getElementById('btn-mode-image-text');
+        const btnTextOnly = document.getElementById('btn-mode-text-only');
+        const imgSection = document.getElementById('image-upload-section');
+        if (m.mode === 'image-text') {
+          btnImgText.className = 'p-2.5 rounded-xl border-2 border-stone-900 bg-stone-50 text-left transition-all flex items-center gap-2.5';
+          btnTextOnly.className = 'p-2.5 rounded-xl border-2 border-stone-200 bg-white hover:border-stone-300 text-left transition-all flex items-center gap-2.5';
+          imgSection.classList.remove('hidden');
+        } else {
+          btnTextOnly.className = 'p-2.5 rounded-xl border-2 border-stone-900 bg-stone-50 text-left transition-all flex items-center gap-2.5';
+          btnImgText.className = 'p-2.5 rounded-xl border-2 border-stone-200 bg-white hover:border-stone-300 text-left transition-all flex items-center gap-2.5';
+          imgSection.classList.add('hidden');
+        }
+
+        // 图片上传控件状态
+        const hasCustomImg = Boolean(m.imageData);
+        document.getElementById('btn-remove-image').classList.toggle('hidden', !hasCustomImg);
+        document.getElementById('custom-image-controls').classList.toggle('hidden', !hasCustomImg);
+        document.getElementById('upload-label-text').textContent = hasCustomImg ? '点击替换当前上传的图片' : '点击上传或拖拽图片到此处';
+
+        document.getElementById('select-img-fit').value = m.imageFit || 'cover';
+        document.getElementById('select-img-filter').value = m.imageFilter || 'none';
+        document.getElementById('range-pos-x').value = m.imagePosX ?? 50;
+        document.getElementById('range-pos-y').value = m.imagePosY ?? 50;
+        document.getElementById('val-pos-x').textContent = `${m.imagePosX ?? 50}%`;
+        document.getElementById('val-pos-y').textContent = `${m.imagePosY ?? 50}%`;
+
+        // 文本输入框赋值（仅当未聚焦时避免打断中文输入法组合）
+        const subInput = document.getElementById('input-month-subtitle');
+        const quoteInput = document.getElementById('input-month-quote');
+        const footerInput = document.getElementById('input-month-footer');
+        if (document.activeElement !== subInput) subInput.value = m.subtitle || '';
+        if (document.activeElement !== quoteInput) quoteInput.value = m.quote || '';
+        if (document.activeElement !== footerInput) footerInput.value = m.footer || '';
+
+        // 渲染 5 个排版模板按钮
+        const layoutGrid = document.getElementById('layout-cards-grid');
+        layoutGrid.innerHTML = LAYOUT_PRESETS.map(item => {
+          const active = m.layout === item.id;
+          return `
+            <button type="button" data-layout-id="${item.id}" class="p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 ${
+              active ? 'border-stone-900 bg-stone-50' : 'border-stone-200 bg-white hover:border-stone-300'
+            }">
+              <div>
+                <div class="text-xs font-bold text-stone-900">${item.name}</div>
+                <div class="text-[11px] text-stone-500 mt-0.5">${item.desc}</div>
+              </div>
+              <span class="w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                active ? 'border-stone-900 bg-stone-900' : 'border-stone-300'
+              }">
+                ${active ? '<span class="w-1.5 h-1.5 rounded-full bg-white"></span>' : ''}
+              </span>
+            </button>
+          `;
+        }).join('');
+
+        layoutGrid.querySelectorAll('[data-layout-id]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.months[state.currentMonth].layout = btn.getAttribute('data-layout-id');
+            saveState();
+            renderAll();
+          });
+        });
+
+        // 渲染配色主题色板
+        const themeGrid = document.getElementById('theme-swatches');
+        themeGrid.innerHTML = THEME_PRESETS.map(t => {
+          const active = state.themeId === t.id;
+          return `
+            <button type="button" data-theme-id="${t.id}" class="p-2.5 rounded-xl border-2 text-left transition-all flex items-center gap-2 ${
+              active ? 'border-stone-900 bg-stone-50' : 'border-stone-200 bg-white hover:border-stone-300'
+            }">
+              <div class="flex -space-x-1 shrink-0">
+                ${t.swatch.map(c => `<span class="w-4 h-4 rounded-full border border-black/15" style="background:${c}"></span>`).join('')}
+              </div>
+              <span class="text-xs font-semibold text-stone-800 truncate">${t.name}</span>
+            </button>
+          `;
+        }).join('');
+
+        themeGrid.querySelectorAll('[data-theme-id]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.themeId = btn.getAttribute('data-theme-id');
+            saveState();
+            renderAll();
+          });
+        });
+
+        // 字体按钮状态
+        const btnSerif = document.getElementById('btn-font-serif');
+        const btnSans = document.getElementById('btn-font-sans');
+        btnSerif.className = `py-2.5 px-3 rounded-xl border-2 text-xs font-serif font-semibold transition-all ${
+          state.fontStyle === 'serif' ? 'border-stone-900 bg-stone-50 text-stone-900' : 'border-stone-200 bg-white text-stone-600'
+        }`;
+        btnSans.className = `py-2.5 px-3 rounded-xl border-2 text-xs font-sans font-semibold transition-all ${
+          state.fontStyle === 'sans' ? 'border-stone-900 bg-stone-50 text-stone-900' : 'border-stone-200 bg-white text-stone-600'
+        }`;
+
+        // 纸张方向按钮状态
+        const btnPortrait = document.getElementById('btn-orient-portrait');
+        const btnLandscape = document.getElementById('btn-orient-landscape');
+        btnPortrait.className = `py-2.5 px-3 rounded-xl border-2 text-xs font-semibold flex items-center justify-center gap-2 transition-all ${
+          state.orientation === 'portrait' ? 'border-stone-900 bg-stone-50 text-stone-900' : 'border-stone-200 bg-white text-stone-600'
+        }`;
+        btnLandscape.className = `py-2.5 px-3 rounded-xl border-2 text-xs font-semibold flex items-center justify-center gap-2 transition-all ${
+          state.orientation === 'landscape' ? 'border-stone-900 bg-stone-50 text-stone-900' : 'border-stone-200 bg-white text-stone-600'
+        }`;
+
+        // 常见尺寸预设按钮
+        const sizeGrid = document.getElementById('size-presets-grid');
+        sizeGrid.innerHTML = SIZE_PRESETS.map(p => {
+          const active = state.sizePresetId === p.id;
+          return `
+            <button type="button" data-size-id="${p.id}" class="p-2.5 rounded-xl border-2 text-left transition-all ${
+              active ? 'border-stone-900 bg-stone-50' : 'border-stone-200 bg-white hover:border-stone-300'
+            }">
+              <div class="text-xs font-bold text-stone-900">${p.name}</div>
+              <div class="text-[11px] text-stone-500 mt-0.5">${p.desc}</div>
+            </button>
+          `;
+        }).join('');
+
+        sizeGrid.querySelectorAll('[data-size-id]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-size-id');
+            const preset = SIZE_PRESETS.find(p => p.id === id);
+            if (!preset) return;
+            state.sizePresetId = id;
+            state.customW = preset.w;
+            state.customH = preset.h;
+            saveState();
+            renderAll();
+            showToast(`画布已切换为 ${preset.name}`);
+          });
+        });
+
+        // 自定义宽高输入框同步
+        const cw = document.getElementById('input-custom-w');
+        const ch = document.getElementById('input-custom-h');
+        if (document.activeElement !== cw) cw.value = dim.w;
+        if (document.activeElement !== ch) ch.value = dim.h;
+
+        // 星期起始日与开关状态
+        const btnMon = document.getElementById('btn-week-mon');
+        const btnSun = document.getElementById('btn-week-sun');
+        btnMon.className = `py-2.5 px-3 rounded-xl border-2 text-xs font-semibold transition-all ${
+          state.weekStart === 1 ? 'border-stone-900 bg-stone-50 text-stone-900' : 'border-stone-200 bg-white text-stone-600'
+        }`;
+        btnSun.className = `py-2.5 px-3 rounded-xl border-2 text-xs font-semibold transition-all ${
+          state.weekStart === 0 ? 'border-stone-900 bg-stone-50 text-stone-900' : 'border-stone-200 bg-white text-stone-600'
+        }`;
+
+        document.getElementById('toggle-lunar').checked = state.showLunar;
+        document.getElementById('toggle-holidays').checked = state.showHolidays;
+        document.getElementById('toggle-festivals').checked = state.showFestivals;
+        document.getElementById('toggle-english').checked = state.showEnglish;
+      }
+
+      function renderAll() {
+        renderMonthPills();
+        renderInspectorControls();
+        if (state.viewMode === 'single') {
+          renderSingleStage();
+        } else {
+          renderAllMonthsStage();
+        }
+      }
+
+      /* ======================================================================
+         9. 本地图片上传与智能压缩处理
+         ====================================================================== */
+      function handleImageFile(file) {
+        if (!file || !file.type || !file.type.startsWith('image/')) {
+          showToast('请选择有效的图片文件（JPG / PNG / WebP）', 'error');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => {
+          showToast('读取图片失败，请重试', 'error');
+        };
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onerror = () => {
+            showToast('无法解析该图片格式，请更换其他图片', 'error');
+          };
+          img.onload = () => {
+            try {
+              const maxDim = 1600;
+              let targetW = img.naturalWidth || img.width;
+              let targetH = img.naturalHeight || img.height;
+              if (targetW > maxDim || targetH > maxDim) {
+                const ratio = Math.min(maxDim / targetW, maxDim / targetH);
+                targetW = Math.round(targetW * ratio);
+                targetH = Math.round(targetH * ratio);
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = targetW;
+              canvas.height = targetH;
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(img, 0, 0, targetW, targetH);
+
+              const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+              const dataUrl = outputType === 'image/png'
+                ? canvas.toDataURL('image/png')
+                : canvas.toDataURL('image/jpeg', 0.88);
+
+              const cur = state.months[state.currentMonth];
+              cur.imageData = dataUrl;
+              cur.mode = 'image-text';
+              saveState();
+              renderAll();
+              showToast(`已上传 ${state.currentMonth + 1} 月专属配图`);
+            } catch (err) {
+              showToast('图片处理失败，请尝试换一张图片', 'error');
+            }
+          };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      }
+
+      /* ======================================================================
+         10. PNG 与 PDF 直接导出引擎（不调用系统打印对话框）
+         ====================================================================== */
+      function updateExportModalUI() {
+        const dim = getCanvasDimensions();
+        document.getElementById('export-modal-size-desc').textContent =
+          `当前画布：${dim.label} ${dim.w === dim.h ? '方形' : (dim.isLandscape ? '横版' : '竖版')} (${dim.w} × ${dim.h} mm)`;
+        document.getElementById('export-current-month-hint').textContent =
+          `仅导出 ${state.currentMonth + 1} 月（${exportFormat === 'pdf' ? '1 页 PDF' : '1 张 PNG'}）`;
+        document.getElementById('export-all-hint').textContent =
+          exportFormat === 'pdf' ? '合并导出 12 页 PDF 文档' : '自动打包为 12 张 PNG 压缩包';
+
+        const activeCard = 'p-3 rounded-xl border-2 border-stone-900 bg-stone-50 text-left transition-all';
+        const idleCard = 'p-3 rounded-xl border-2 border-stone-200 bg-white text-left transition-all';
+        document.getElementById('btn-export-format-pdf').className = exportFormat === 'pdf' ? activeCard : idleCard;
+        document.getElementById('btn-export-format-png').className = exportFormat === 'png' ? activeCard : idleCard;
+        document.getElementById('btn-export-scope-all').className = exportScope === 'all' ? activeCard : idleCard;
+        document.getElementById('btn-export-scope-current').className = exportScope === 'current' ? activeCard : idleCard;
+
+        const activeBtn = 'py-2 px-3 rounded-xl border-2 border-stone-900 bg-stone-50 text-xs font-semibold text-stone-900 transition-all';
+        const idleBtn = 'py-2 px-3 rounded-xl border-2 border-stone-200 bg-white text-xs font-semibold text-stone-600 transition-all';
+        document.getElementById('btn-export-scale-2').className = exportScale === 2 ? activeBtn : idleBtn;
+        document.getElementById('btn-export-scale-3').className = exportScale === 3 ? activeBtn : idleBtn;
+      }
+
+      function setExportProgress(visible, text = '', pct = 0) {
+        const wrap = document.getElementById('export-progress-wrap');
+        wrap.classList.toggle('hidden', !visible);
+        if (visible) {
+          document.getElementById('export-progress-text').textContent = text;
+          document.getElementById('export-progress-pct').textContent = `${Math.round(pct)}%`;
+          document.getElementById('export-progress-bar').style.width = `${Math.min(100, Math.max(0, pct))}%`;
+        }
+      }
+
+      function triggerDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      }
+
+      function canvasToBlob(canvas, type = 'image/png', quality = 0.95) {
+        return new Promise((resolve, reject) => {
+          canvas.toBlob(blob => {
+            if (blob) resolve(blob);
+            else reject(new Error('Canvas 转换失败'));
+          }, type, quality);
+        });
+      }
+
+      async function waitForSheetAssets(container) {
+        if (document.fonts && document.fonts.ready) {
+          try { await document.fonts.ready; } catch (_) {}
+        }
+        const imgs = Array.from(container.querySelectorAll('img'));
+        await Promise.all(imgs.map(img => {
+          if (img.complete) return img.decode ? img.decode().catch(() => {}) : Promise.resolve();
+          return new Promise(res => {
+            img.onload = () => res();
+            img.onerror = () => res();
+          });
+        }));
+      }
+
+      async function renderMonthToCanvas(monthIndex, pixelRatio) {
+        const stage = document.getElementById('export-stage');
+        const dim = getCanvasDimensions();
+        const theme = THEME_PRESETS.find(t => t.id === state.themeId) || THEME_PRESETS[0];
+        const bgColor = theme.vars['--theme-bg'] || '#ffffff';
+        const naturalW = Math.round(dim.w * MM_TO_PX);
+        const naturalH = Math.round(dim.h * MM_TO_PX);
+
+        stage.innerHTML = renderMonthSheetHTML(monthIndex);
+        const sheetEl = stage.firstElementChild;
+        sheetEl.style.width = `${naturalW}px`;
+        sheetEl.style.height = `${naturalH}px`;
+
+        await waitForSheetAssets(sheetEl);
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+        let canvas = null;
+
+        // 优先使用 html-to-image（原生浏览器引擎渲染，完美保留 Grid/SVG/object-fit/磨砂滤镜）
+        if (window.htmlToImage && typeof window.htmlToImage.toCanvas === 'function') {
+          try {
+            canvas = await window.htmlToImage.toCanvas(sheetEl, {
+              width: naturalW,
+              height: naturalH,
+              pixelRatio,
+              backgroundColor: bgColor,
+              cacheBust: false
+            });
+          } catch (err1) {
+            try {
+              canvas = await window.htmlToImage.toCanvas(sheetEl, {
+                width: naturalW,
+                height: naturalH,
+                pixelRatio,
+                backgroundColor: bgColor,
+                skipFonts: true,
+                cacheBust: false
+              });
+            } catch (_) {
+              canvas = null;
+            }
+          }
+        }
+
+        // 兜底方案：若环境受限则自动降级使用 html2canvas
+        if (!canvas && typeof window.html2canvas === 'function') {
+          canvas = await window.html2canvas(sheetEl, {
+            scale: pixelRatio,
+            useCORS: true,
+            backgroundColor: bgColor,
+            width: naturalW,
+            height: naturalH
+          });
+        }
+
+        stage.innerHTML = '';
+
+        if (!canvas) {
+          throw new Error('当前网络未能加载导出组件，请检查网络后刷新重试');
+        }
+        return canvas;
+      }
+
+      async function runExport() {
+        if (isExporting) return;
+        isExporting = true;
+
+        const btnConfirm = document.getElementById('btn-confirm-export');
+        const btnCancel = document.getElementById('btn-cancel-export');
+        const btnClose = document.getElementById('btn-close-export-modal');
+        btnConfirm.disabled = true;
+        btnCancel.disabled = true;
+        btnClose.disabled = true;
+        btnConfirm.textContent = '导出中...';
+
+        const dim = getCanvasDimensions();
+        const indices = exportScope === 'current'
+          ? [state.currentMonth]
+          : Array.from({ length: 12 }, (_, i) => i);
+        const sizeTag = `${dim.w}x${dim.h}mm`;
+
+        try {
+          if (exportFormat === 'pdf') {
+            if (!window.jspdf || !window.jspdf.jsPDF) {
+              throw new Error('PDF 导出库未加载，请检查网络连接后重试');
+            }
+            const { jsPDF } = window.jspdf;
+            const orientation = dim.w > dim.h ? 'landscape' : 'portrait';
+            const pdf = new jsPDF({
+              orientation,
+              unit: 'mm',
+              format: [dim.w, dim.h],
+              compress: true
+            });
+
+            for (let i = 0; i < indices.length; i++) {
+              const mIdx = indices[i];
+              setExportProgress(true, `正在生成 PDF：第 ${i + 1} / ${indices.length} 页（${mIdx + 1}月）`, (i / indices.length) * 92);
+              await new Promise(r => setTimeout(r, 25));
+
+              const canvas = await renderMonthToCanvas(mIdx, exportScale);
+              const imgData = canvas.toDataURL('image/jpeg', 0.94);
+
+              if (i > 0) {
+                pdf.addPage([dim.w, dim.h], orientation);
+              }
+              pdf.addImage(imgData, 'JPEG', 0, 0, dim.w, dim.h, undefined, 'FAST');
+            }
+
+            setExportProgress(true, '正在封装 PDF 文件...', 98);
+            const filename = indices.length === 1
+              ? `2027年历-${String(indices[0] + 1).padStart(2, '0')}月-${sizeTag}.pdf`
+              : `2027年历-全12月-${sizeTag}.pdf`;
+            pdf.save(filename);
+
+            setExportProgress(true, '导出完成', 100);
+            showToast(`已成功导出 ${filename}`);
+          } else {
+            // PNG 导出：单月直接下载 .png，全部 12 个月打包为 .zip
+            if (indices.length === 1) {
+              const mIdx = indices[0];
+              setExportProgress(true, `正在渲染 ${mIdx + 1} 月高清 PNG...`, 40);
+              const canvas = await renderMonthToCanvas(mIdx, exportScale);
+              setExportProgress(true, '正在保存 PNG 图片...', 90);
+              const blob = await canvasToBlob(canvas, 'image/png');
+              const filename = `2027年历-${String(mIdx + 1).padStart(2, '0')}月-${sizeTag}.png`;
+              triggerDownload(blob, filename);
+              setExportProgress(true, '导出完成', 100);
+              showToast(`已成功导出 ${filename}`);
+            } else if (typeof window.JSZip === 'function') {
+              const zip = new window.JSZip();
+              const folder = zip.folder(`2027年历-${sizeTag}`);
+
+              for (let i = 0; i < indices.length; i++) {
+                const mIdx = indices[i];
+                setExportProgress(true, `正在渲染 PNG：第 ${i + 1} / 12 张（${mIdx + 1}月）`, (i / indices.length) * 86);
+                await new Promise(r => setTimeout(r, 25));
+                const canvas = await renderMonthToCanvas(mIdx, exportScale);
+                const blob = await canvasToBlob(canvas, 'image/png');
+                folder.file(`2027年历-${String(mIdx + 1).padStart(2, '0')}月.png`, blob);
+              }
+
+              setExportProgress(true, '正在打包 12 张 PNG 为 ZIP 压缩包...', 94);
+              const zipBlob = await zip.generateAsync({ type: 'blob' });
+              const filename = `2027年历-全12月PNG-${sizeTag}.zip`;
+              triggerDownload(zipBlob, filename);
+              setExportProgress(true, '导出完成', 100);
+              showToast(`已成功导出 ${filename}`);
+            } else {
+              // 若 JSZip 未加载则降级逐张下载
+              for (let i = 0; i < indices.length; i++) {
+                const mIdx = indices[i];
+                setExportProgress(true, `正在导出 PNG：第 ${i + 1} / 12 张`, ((i + 1) / indices.length) * 100);
+                const canvas = await renderMonthToCanvas(mIdx, exportScale);
+                const blob = await canvasToBlob(canvas, 'image/png');
+                triggerDownload(blob, `2027年历-${String(mIdx + 1).padStart(2, '0')}月-${sizeTag}.png`);
+                await new Promise(r => setTimeout(r, 250));
+              }
+              showToast('已导出全部 12 张 PNG 图片');
+            }
+          }
+
+          setTimeout(() => {
+            document.getElementById('export-modal').classList.add('hidden');
+            setExportProgress(false);
+          }, 350);
+        } catch (err) {
+          showToast(err && err.message ? err.message : '导出失败，请稍后重试', 'error');
+          setExportProgress(false);
+        } finally {
+          isExporting = false;
+          btnConfirm.disabled = false;
+          btnCancel.disabled = false;
+          btnClose.disabled = false;
+          btnConfirm.textContent = '立即导出文件';
+        }
+      }
+
+      /* ======================================================================
+         11. 轻提示 Toast 与重置弹窗辅助
+         ====================================================================== */
+      function showToast(message, type = 'info') {
+        const container = document.getElementById('toast-container');
+        if (!container) return;
+        const el = document.createElement('div');
+        el.className = `px-4 py-2 rounded-full text-xs font-medium shadow-lg transition-all duration-300 translate-y-2 opacity-0 ${
+          type === 'error' ? 'bg-rose-600 text-white' : 'bg-stone-900 text-white'
+        }`;
+        el.textContent = message;
+        container.appendChild(el);
+        requestAnimationFrame(() => {
+          el.classList.remove('translate-y-2', 'opacity-0');
+        });
+        setTimeout(() => {
+          el.classList.add('opacity-0', 'translate-y-2');
+          setTimeout(() => el.remove(), 300);
+        }, 2200);
+      }
+
+      function openResetModal(actionType) {
+        pendingResetAction = actionType;
+        const titleEl = document.getElementById('reset-modal-title');
+        const descEl = document.getElementById('reset-modal-desc');
+        if (actionType === 'month') {
+          titleEl.textContent = `确认重置 ${state.currentMonth + 1} 月？`;
+          descEl.textContent = `将恢复 ${YEAR}年${state.currentMonth + 1}月 的默认文案、默认插画与经典画报排版，其他月份不受影响。`;
+        } else {
+          titleEl.textContent = '确认重置全部 12 个月？';
+          descEl.textContent = '所有月份的自定义文字、上传的图片以及画布偏好都将恢复为初始默认状态。';
+        }
+        document.getElementById('reset-modal').classList.remove('hidden');
+      }
+
+      /* ======================================================================
+         12. 绑定所有事件与手势交互
+         ====================================================================== */
+      function bindEvents() {
+        // 顶部单月 / 12月总览切换
+        document.getElementById('btn-view-single').addEventListener('click', () => {
+          state.viewMode = 'single';
+          saveState();
+          renderAll();
+        });
+        document.getElementById('btn-view-all').addEventListener('click', () => {
+          state.viewMode = 'all';
+          saveState();
+          renderAll();
+        });
+
+        // 侧边栏 4 个选项卡切换
+        document.querySelectorAll('.editor-tab-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const target = btn.getAttribute('data-tab');
+            document.querySelectorAll('.editor-tab-btn').forEach(b => {
+              const active = b === btn;
+              b.className = `editor-tab-btn py-2 px-1 rounded-xl text-xs flex flex-col items-center gap-0.5 transition-all ${
+                active ? 'font-semibold bg-white text-stone-900 shadow-sm' : 'font-medium text-stone-500 hover:text-stone-900'
+              }`;
+            });
+            document.querySelectorAll('.editor-tab-panel').forEach(panel => {
+              panel.classList.toggle('hidden', panel.id !== `tab-${target}`);
+            });
+          });
+        });
+
+        // 上一月 / 下一月按钮（桌面与移动端）
+        const goPrev = () => {
+          state.currentMonth = (state.currentMonth + 11) % 12;
+          saveState();
+          renderAll();
+        };
+        const goNext = () => {
+          state.currentMonth = (state.currentMonth + 1) % 12;
+          saveState();
+          renderAll();
+        };
+        document.getElementById('btn-prev-month').addEventListener('click', goPrev);
+        document.getElementById('btn-next-month').addEventListener('click', goNext);
+        document.getElementById('btn-prev-month-m').addEventListener('click', goPrev);
+        document.getElementById('btn-next-month-m').addEventListener('click', goNext);
+
+        // 移动端左右滑动切月手势
+        const singleStage = document.getElementById('single-stage');
+        let touchStartX = 0;
+        let touchStartY = 0;
+        singleStage.addEventListener('touchstart', (e) => {
+          if (e.touches.length !== 1) return;
+          touchStartX = e.touches[0].clientX;
+          touchStartY = e.touches[0].clientY;
+        }, { passive: true });
+        singleStage.addEventListener('touchend', (e) => {
+          if (!e.changedTouches || e.changedTouches.length !== 1) return;
+          const dx = e.changedTouches[0].clientX - touchStartX;
+          const dy = e.changedTouches[0].clientY - touchStartY;
+          if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            if (dx < 0) goNext();
+            else goPrev();
+          }
+        }, { passive: true });
+
+        // 桌面端画布缩放微调
+        document.getElementById('btn-zoom-in').addEventListener('click', () => {
+          state.zoomMultiplier = Math.min(1.6, Number((state.zoomMultiplier + 0.15).toFixed(2)));
+          renderSingleStage();
+        });
+        document.getElementById('btn-zoom-out').addEventListener('click', () => {
+          state.zoomMultiplier = Math.max(0.55, Number((state.zoomMultiplier - 0.15).toFixed(2)));
+          renderSingleStage();
+        });
+        document.getElementById('btn-zoom-fit').addEventListener('click', () => {
+          state.zoomMultiplier = 1;
+          renderSingleStage();
+        });
+
+        // 内容模式切换
+        document.getElementById('btn-mode-image-text').addEventListener('click', () => {
+          state.months[state.currentMonth].mode = 'image-text';
+          saveState();
+          renderAll();
+        });
+        document.getElementById('btn-mode-text-only').addEventListener('click', () => {
+          state.months[state.currentMonth].mode = 'text-only';
+          saveState();
+          renderAll();
+        });
+
+        // 文本实时输入同步
+        document.getElementById('input-month-subtitle').addEventListener('input', (e) => {
+          state.months[state.currentMonth].subtitle = e.target.value;
+          saveState();
+          if (state.viewMode === 'single') renderSingleStage();
+          else renderAllMonthsStage();
+        });
+        document.getElementById('input-month-quote').addEventListener('input', (e) => {
+          state.months[state.currentMonth].quote = e.target.value;
+          saveState();
+          if (state.viewMode === 'single') renderSingleStage();
+          else renderAllMonthsStage();
+        });
+        document.getElementById('input-month-footer').addEventListener('input', (e) => {
+          state.months[state.currentMonth].footer = e.target.value;
+          saveState();
+          if (state.viewMode === 'single') renderSingleStage();
+          else renderAllMonthsStage();
+        });
+
+        // 图片上传（点击 + 拖拽）
+        const fileInput = document.getElementById('input-image-file');
+        fileInput.addEventListener('change', (e) => {
+          if (e.target.files && e.target.files[0]) {
+            handleImageFile(e.target.files[0]);
+            e.target.value = '';
+          }
+        });
+
+        const dropzone = document.getElementById('dropzone');
+        dropzone.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          dropzone.classList.add('border-stone-800', 'bg-stone-100');
+        });
+        dropzone.addEventListener('dragleave', () => {
+          dropzone.classList.remove('border-stone-800', 'bg-stone-100');
+        });
+        dropzone.addEventListener('drop', (e) => {
+          e.preventDefault();
+          dropzone.classList.remove('border-stone-800', 'bg-stone-100');
+          if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+            handleImageFile(e.dataTransfer.files[0]);
+          }
+        });
+
+        // 移除已上传图片
+        document.getElementById('btn-remove-image').addEventListener('click', () => {
+          state.months[state.currentMonth].imageData = null;
+          saveState();
+          renderAll();
+          showToast('已恢复本月默认插画');
+        });
+
+        // 图片调节控件
+        document.getElementById('select-img-fit').addEventListener('change', (e) => {
+          state.months[state.currentMonth].imageFit = e.target.value;
+          saveState();
+          renderAll();
+        });
+        document.getElementById('select-img-filter').addEventListener('change', (e) => {
+          state.months[state.currentMonth].imageFilter = e.target.value;
+          saveState();
+          renderAll();
+        });
+        document.getElementById('range-pos-x').addEventListener('input', (e) => {
+          const val = Number(e.target.value);
+          state.months[state.currentMonth].imagePosX = val;
+          document.getElementById('val-pos-x').textContent = `${val}%`;
+          saveState();
+          if (state.viewMode === 'single') renderSingleStage();
+        });
+        document.getElementById('range-pos-y').addEventListener('input', (e) => {
+          const val = Number(e.target.value);
+          state.months[state.currentMonth].imagePosY = val;
+          document.getElementById('val-pos-y').textContent = `${val}%`;
+          saveState();
+          if (state.viewMode === 'single') renderSingleStage();
+        });
+
+        // 批量应用排版与模式至全年
+        document.getElementById('btn-apply-layout-all').addEventListener('click', () => {
+          const cur = state.months[state.currentMonth];
+          state.months.forEach(m => {
+            m.layout = cur.layout;
+            m.mode = cur.mode;
+          });
+          saveState();
+          renderAll();
+          showToast('已将当前排版与模式同步至全年 12 个月');
+        });
+
+        // 字体切换
+        document.getElementById('btn-font-serif').addEventListener('click', () => {
+          state.fontStyle = 'serif';
+          saveState();
+          renderAll();
+        });
+        document.getElementById('btn-font-sans').addEventListener('click', () => {
+          state.fontStyle = 'sans';
+          saveState();
+          renderAll();
+        });
+
+        // 横竖方向切换
+        document.getElementById('btn-orient-portrait').addEventListener('click', () => {
+          state.orientation = 'portrait';
+          saveState();
+          renderAll();
+        });
+        document.getElementById('btn-orient-landscape').addEventListener('click', () => {
+          state.orientation = 'landscape';
+          saveState();
+          renderAll();
+        });
+
+        // 应用自定义尺寸
+        document.getElementById('btn-apply-custom-size').addEventListener('click', () => {
+          const wVal = Math.round(Number(document.getElementById('input-custom-w').value));
+          const hVal = Math.round(Number(document.getElementById('input-custom-h').value));
+          if (!wVal || !hVal || wVal < 60 || wVal > 420 || hVal < 60 || hVal > 420) {
+            showToast('请输入 60 至 420 mm 之间的有效宽高数值', 'error');
+            return;
+          }
+          state.sizePresetId = 'custom';
+          state.customW = wVal;
+          state.customH = hVal;
+          state.orientation = wVal > hVal ? 'landscape' : 'portrait';
+          saveState();
+          renderAll();
+          showToast(`已应用自定义画布：${wVal} × ${hVal} mm`);
+        });
+
+        // 日历选项开关
+        document.getElementById('btn-week-mon').addEventListener('click', () => {
+          state.weekStart = 1;
+          saveState();
+          renderAll();
+        });
+        document.getElementById('btn-week-sun').addEventListener('click', () => {
+          state.weekStart = 0;
+          saveState();
+          renderAll();
+        });
+        document.getElementById('toggle-lunar').addEventListener('change', (e) => {
+          state.showLunar = e.target.checked;
+          saveState();
+          renderAll();
+        });
+        document.getElementById('toggle-holidays').addEventListener('change', (e) => {
+          state.showHolidays = e.target.checked;
+          saveState();
+          renderAll();
+        });
+        document.getElementById('toggle-festivals').addEventListener('change', (e) => {
+          state.showFestivals = e.target.checked;
+          saveState();
+          renderAll();
+        });
+        document.getElementById('toggle-english').addEventListener('change', (e) => {
+          state.showEnglish = e.target.checked;
+          saveState();
+          renderAll();
+        });
+
+        // 重置弹窗交互
+        document.getElementById('btn-reset-month').addEventListener('click', () => openResetModal('month'));
+        document.getElementById('btn-reset-all').addEventListener('click', () => openResetModal('all'));
+        document.getElementById('btn-cancel-reset').addEventListener('click', () => {
+          document.getElementById('reset-modal').classList.add('hidden');
+        });
+        document.getElementById('btn-confirm-reset').addEventListener('click', () => {
+          if (pendingResetAction === 'month') {
+            state.months[state.currentMonth] = createDefaultMonthState(state.currentMonth);
+            showToast(`已重置 ${state.currentMonth + 1} 月为默认设置`);
+          } else if (pendingResetAction === 'all') {
+            state = createDefaultState();
+            showToast('已重置全部 12 个月为默认设置');
+          }
+          document.getElementById('reset-modal').classList.add('hidden');
+          pendingResetAction = null;
+          saveState();
+          renderAll();
+        });
+
+        // 导出弹窗交互（PNG / PDF 直接下载）
+        const exportModal = document.getElementById('export-modal');
+        const closeExportModal = () => {
+          if (isExporting) return;
+          exportModal.classList.add('hidden');
+          setExportProgress(false);
+        };
+        document.getElementById('btn-open-export').addEventListener('click', () => {
+          updateExportModalUI();
+          setExportProgress(false);
+          exportModal.classList.remove('hidden');
+        });
+        document.getElementById('btn-close-export-modal').addEventListener('click', closeExportModal);
+        document.getElementById('btn-cancel-export').addEventListener('click', closeExportModal);
+        document.getElementById('btn-export-format-pdf').addEventListener('click', () => {
+          exportFormat = 'pdf';
+          updateExportModalUI();
+        });
+        document.getElementById('btn-export-format-png').addEventListener('click', () => {
+          exportFormat = 'png';
+          updateExportModalUI();
+        });
+        document.getElementById('btn-export-scope-all').addEventListener('click', () => {
+          exportScope = 'all';
+          updateExportModalUI();
+        });
+        document.getElementById('btn-export-scope-current').addEventListener('click', () => {
+          exportScope = 'current';
+          updateExportModalUI();
+        });
+        document.getElementById('btn-export-scale-2').addEventListener('click', () => {
+          exportScale = 2;
+          updateExportModalUI();
+        });
+        document.getElementById('btn-export-scale-3').addEventListener('click', () => {
+          exportScale = 3;
+          updateExportModalUI();
+        });
+        document.getElementById('btn-confirm-export').addEventListener('click', runExport);
+
+        // 监听窗口大小改变，自适应重算缩放比例（兼顾手机横竖屏旋转）
+        let resizeTimer = null;
+        window.addEventListener('resize', () => {
+          clearTimeout(resizeTimer);
+          resizeTimer = setTimeout(() => {
+            if (state.viewMode === 'single') renderSingleStage();
+            else renderAllMonthsStage();
+          }, 90);
+        });
+      }
+
+      /* ======================================================================
+         13. 初始化启动
+         ====================================================================== */
+      if (document.readyState === 'loading') {
+        window.addEventListener('DOMContentLoaded', () => {
+          bindEvents();
+          renderAll();
+        });
+      } else {
+        bindEvents();
+        renderAll();
+      }
+    })();
+  </script>
+</body>
+</html>
