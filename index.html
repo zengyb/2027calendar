@@ -37,6 +37,12 @@
       overflow-x: hidden;
     }
 
+    /* 修复 Tailwind Preflight (img { display: block }) 干扰 html2canvas 字体基线探测，导致导出 PDF/PNG 时农历小字上移并被裁切的问题 */
+    img:not([class]) {
+      display: inline !important;
+      vertical-align: baseline !important;
+    }
+
     /* 细腻工作台点阵背景 */
     .studio-canvas-bg {
       background-color: #f2f0eb;
@@ -236,14 +242,14 @@
 
     .cal-day-sub {
       font-size: calc(var(--su) * 1.42 * var(--cell-scale, 1));
-      line-height: 1.15;
-      margin-top: calc(var(--su) * 0.25 * var(--cell-scale, 1));
+      line-height: 1.32;
+      margin-top: calc(var(--su) * 0.2 * var(--cell-scale, 1));
+      padding: 0 calc(var(--su) * 0.1);
       flex-shrink: 0;
       color: var(--color-quote, var(--theme-muted, #78716c));
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 96%;
+      overflow: visible;
+      text-align: center;
     }
 
     .cal-sheet.is-compact-v .cal-day-sub {
@@ -2665,6 +2671,10 @@
         sheetEl.style.boxShadow = 'none';
         sheetEl.style.borderRadius = '0';
 
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
+        }
+
         await waitForSheetAssets(sheetEl);
         fitContainImages(sheetEl);
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -2672,15 +2682,20 @@
         bakeImagesForExport(sheetEl, effectiveScale);
         await waitForSheetAssets(sheetEl);
 
-        if (document.fonts && document.fonts.ready) {
-          await document.fonts.ready;
-        }
-
         const canvas = await window.html2canvas(sheetEl, {
           scale: effectiveScale,
           useCORS: true,
           backgroundColor: null,
-          logging: false
+          logging: false,
+          onclone: (clonedDoc) => {
+            const fixStyle = clonedDoc.createElement('style');
+            fixStyle.textContent = `
+              img:not([class]) { display: inline !important; vertical-align: baseline !important; }
+              .cal-day-cell { overflow: visible !important; }
+              .cal-day-sub { overflow: visible !important; line-height: 1.35 !important; }
+            `;
+            clonedDoc.head.appendChild(fixStyle);
+          }
         });
         stage.innerHTML = '';
         return canvas;
